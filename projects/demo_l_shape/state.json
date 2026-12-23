@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "name": "demo_l_shape",
+  "source_file": "input/l_shape.obj",
+  "mesh_hash": "3f9e8f3ad28163192879f1dd3035a7596b48014a987a75cfda18e671c61b0e84",
+  "settings": {
+    "height_mm": 150.0,
+    "flap_width_mm": 5.0,
+    "fold_threshold_deg": 3.0,
+    "paper": "A4",
+    "margin_mm": 10.0,
+    "padding_mm": 4.0,
+    "weld_epsilon": 1e-05
+  },
+  "pair_registry": {
+    "E001": "P001",
+    "E006": "P002",
+    "E008": "P003",
+    "E013": "P004",
+    "E014": "P005",
+    "E016": "P006",
+    "E017": "P007",
+    "E021": "P008",
+    "E022": "P009",
+    "E026": "P010",
+    "E027": "P011",
+    "E028": "P012",
+    "E029": "P013",
+    "E019": "P014",
+    "E011": "P015",
+    "E030": "P016",
+    "E005": "P017",
+    "E010": "P018",
+    "E007": "P019",
+    "E009": "P020"
+  },
+  "next_pair": 21,
+  "overrides": {
+    "edges": {},
+    "flaps": {},
+    "islands": []
+  }
+}

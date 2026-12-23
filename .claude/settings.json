@@ -1,0 +1,54 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.venv/bin/python scripts/mesh_prep.py)",
+      "Bash(.venv/bin/python scripts/mesh_prep.py *)",
+      "Bash(.venv/bin/python scripts/unfold.py)",
+      "Bash(.venv/bin/python scripts/unfold.py *)",
+      "Bash(.venv/bin/python scripts/pack_layout.py)",
+      "Bash(.venv/bin/python scripts/pack_layout.py *)",
+      "Bash(.venv/bin/python scripts/render_preview.py)",
+      "Bash(.venv/bin/python scripts/render_preview.py *)",
+      "Bash(.venv/bin/python scripts/export_print.py)",
+      "Bash(.venv/bin/python scripts/export_print.py *)",
+      "Bash(.venv/bin/python scripts/sample_meshes.py)",
+      "Bash(.venv/bin/python scripts/sample_meshes.py *)",
+      "Bash(.venv/bin/python scripts/project.py)",
+      "Bash(.venv/bin/python scripts/project.py *)",
+      "Bash(.venv/bin/python -m pytest)",
+      "Bash(.venv/bin/python -m pytest *)",
+      "Bash(.venv/Scripts/python.exe scripts/mesh_prep.py)",
+      "Bash(.venv/Scripts/python.exe scripts/mesh_prep.py *)",
+      "Bash(.venv/Scripts/python.exe scripts/unfold.py)",
+      "Bash(.venv/Scripts/python.exe scripts/unfold.py *)",
+      "Bash(.venv/Scripts/python.exe scripts/pack_layout.py)",
+      "Bash(.venv/Scripts/python.exe scripts/pack_layout.py *)",
+      "Bash(.venv/Scripts/python.exe scripts/render_preview.py)",
+      "Bash(.venv/Scripts/python.exe scripts/render_preview.py *)",
+      "Bash(.venv/Scripts/python.exe scripts/export_print.py)",
+      "Bash(.venv/Scripts/python.exe scripts/export_print.py *)",
+      "Bash(.venv/Scripts/python.exe scripts/sample_meshes.py)",
+      "Bash(.venv/Scripts/python.exe scripts/sample_meshes.py *)",
+      "Bash(.venv/Scripts/python.exe scripts/project.py)",
+      "Bash(.venv/Scripts/python.exe scripts/project.py *)",
+      "Bash(.venv/Scripts/python.exe -m pytest)",
+      "Bash(.venv/Scripts/python.exe -m pytest *)"
+    ],
+    "deny": [
+      "Edit(/projects/*/input/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/guard_input.py\"; if [ -f \"$f\" ]; then exec python3 \"$f\"; else echo \"guard_input: không thấy $f, bỏ qua (cho phép).\" >&2; exit 0; fi"
+          }
+        ]
+      }
+    ]
+  }
+}

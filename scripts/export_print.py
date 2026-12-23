@@ -1,0 +1,263 @@
+"""Export the print files: output/pattern.pdf, output/pattern.svg, output/pattern_pNN.svg.
+
+Geometry comes from ``render_preview.page_primitives`` (one source for the
+preview, the SVG and the PDF).  Edge IDs are preview-only and never printed.
+
+Usage: .venv/bin/python scripts/export_print.py <name>
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import common  # noqa: E402
+import render_preview as rp  # noqa: E402
+from common import UnfoldError  # noqa: E402
+
+PT = 72.0 / 25.4
+SVG_NS = "http://www.w3.org/2000/svg"
+FONT_NAME = "DejaVuSans"
+FONT_FAMILY = "DejaVu Sans, sans-serif"
+ROLE_ORDER = ["flap", "valley", "mountain", "cut", "label_island", "label_pair"]
+
+
+def _num(v: float) -> str:
+    s = f"{v:.5f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
+def _umask_mode() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, _umask_mode())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+# --------------------------------------------------------------------------
+# SVG
+# --------------------------------------------------------------------------
+
+def _svg_page_group(prims: list[dict], page: int, H: float, y_offset: float) -> ET.Element:
+    g = ET.Element("g", {"id": f"page-{page}", "data-page": str(page)})
+    if y_offset:
+        g.set("transform", f"translate(0 {_num(y_offset)})")
+
+    def sy(y):
+        return _num(H - y)
+
+    def line_el(parent, p):
+        el = ET.SubElement(parent, "line", {
+            "x1": _num(p["a"][0]), "y1": sy(p["a"][1]), "x2": _num(p["b"][0]), "y2": sy(p["b"][1]),
+            "stroke": p["print_color"], "stroke-width": _num(p["width_mm"]), "stroke-linecap": "butt", "fill": "none"})
+        if p["dash"]:
+            el.set("stroke-dasharray", " ".join(_num(d) for d in p["dash"]))
+        return el
+
+    def text_el(parent, p):
+        el = ET.SubElement(parent, "text", {
+            "x": _num(p["x"]), "y": sy(p["y"]), "font-size": _num(p["size_mm"]),
+            "font-family": FONT_FAMILY, "fill": "#000000"})
+        if abs(p["rotation_deg"]) > 1e-9:
+            el.set("transform", f"rotate({_num(-p['rotation_deg'])} {_num(p['x'])} {sy(p['y'])})")
+        el.text = p["text"]
+        return el
+
+    fills = [p for p in prims if p["type"] == "polygon"]
+    if fills:
+        gf = ET.SubElement(g, "g", {"class": "flap-fill"})
+        for p in fills:
+            ET.SubElement(gf, "polygon", {
+                "points": " ".join(f"{_num(x)},{sy(y)}" for x, y in p["points"]),
+                "fill": rp.PRINT_FLAP_FILL, "stroke": "none"})
+    for role in ("flap", "valley", "mountain", "cut"):
+        items = [p for p in prims if p["type"] == "line" and p["role"] == role]
+        if items:
+            gr = ET.SubElement(g, "g", {"class": role})
+            for p in items:
+                line_el(gr, p)
+    for role in ("label_island", "label_pair"):
+        items = [p for p in prims if p["type"] == "text" and p["role"] == role]
+        if items:
+            gr = ET.SubElement(g, "g", {"class": role})
+            for p in items:
+                el = text_el(gr, p)
+                el.set("data-" + ("island" if role == "label_island" else "pair"), p.get("island") if role == "label_island" else p.get("pair"))
+    ruler = [p for p in prims if p["role"] == "ruler"]
+    if ruler:
+        gr = ET.SubElement(g, "g", {"class": "ruler", "id": f"ruler-50mm-p{page}", "data-page": str(page)})
+        for p in ruler:
+            (line_el if p["type"] == "line" else text_el)(gr, p)
+    legend = [p for p in prims if p["role"] == "legend"]
+    flap_legend = [p for p in prims if p["type"] == "polygon" and p.get("legend")]
+    if legend or flap_legend:
+        gr = ET.SubElement(g, "g", {"class": "legend"})
+        # legend swatches stay out of the fill group above (they are in `fills`), draw their fill here too
+        for p in legend:
+            (line_el if p["type"] == "line" else text_el)(gr, p)
+    items = [p for p in prims if p["role"] == "page_label"]
+    if items:
+        gr = ET.SubElement(g, "g", {"class": "page_label"})
+        for p in items:
+            text_el(gr, p)
+    return g
+
+
+def _svg_doc(groups: list[ET.Element], W: float, H_total: float) -> bytes:
+    ET.register_namespace("", SVG_NS)
+    root = ET.Element(f"{{{SVG_NS}}}svg", {
+        "width": f"{_num(W)}mm", "height": f"{_num(H_total)}mm", "viewBox": f"0 0 {_num(W)} {_num(H_total)}",
+        "version": "1.1"})
+    for g in groups:
+        root.append(g)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+# --------------------------------------------------------------------------
+# PDF
+# --------------------------------------------------------------------------
+
+def _hex(c: str):
+    from reportlab.lib.colors import HexColor
+    return HexColor(c)
+
+
+def _pdf(path: Path, pages: list[tuple[int, list[dict]]], W: float, H: float, title: str) -> None:
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen.canvas import Canvas
+
+    if FONT_NAME not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(FONT_NAME, str(rp.font_path())))
+    c = Canvas(str(path), pagesize=(W * PT, H * PT), pageCompression=1)
+    c.setTitle(title)
+    c.setAuthor("UNFOLD")
+    for number, prims in pages:
+        def stroke(p):
+            c.setStrokeColor(_hex(p["print_color"]))
+            c.setLineWidth(p["width_mm"] * PT)
+            c.setLineCap(0)
+            c.setDash([d * PT for d in p["dash"]], 0) if p["dash"] else c.setDash([])
+            c.line(p["a"][0] * PT, p["a"][1] * PT, p["b"][0] * PT, p["b"][1] * PT)
+
+        c.setFillColor(_hex(rp.PRINT_FLAP_FILL))
+        for p in prims:
+            if p["type"] == "polygon":
+                path_ = c.beginPath()
+                (x0, y0), rest = p["points"][0], p["points"][1:]
+                path_.moveTo(x0 * PT, y0 * PT)
+                for x, y in rest:
+                    path_.lineTo(x * PT, y * PT)
+                path_.close()
+                c.drawPath(path_, stroke=0, fill=1)
+        for role in ("flap", "valley", "mountain", "cut", "ruler", "legend"):
+            for p in prims:
+                if p["type"] == "line" and p["role"] == role:
+                    stroke(p)
+        c.setDash([])
+        c.setFillColor(_hex("#000000"))
+        for p in prims:
+            if p["type"] == "text":
+                c.saveState()
+                c.translate(p["x"] * PT, p["y"] * PT)
+                c.rotate(p["rotation_deg"])
+                c.setFont(FONT_NAME, p["size_mm"] * PT)
+                c.drawString(0, 0, p["text"])
+                c.restoreState()
+        c.showPage()
+    c.save()
+
+
+# --------------------------------------------------------------------------
+# run
+# --------------------------------------------------------------------------
+
+def run(name: str) -> dict:
+    paths = common.get_paths(name)
+    if not paths.unfold.is_file():
+        raise UnfoldError("NOT_UNFOLDED", "Chưa có work/unfold.json: chạy /unfold trước.", {})
+    if not paths.layout.is_file():
+        raise UnfoldError("NOT_PACKED", "Chưa có work/layout.json: chạy /pack trước.", {})
+    unfold = common.read_json(paths.unfold)
+    layout = common.read_json(paths.layout)
+    if paths.normalized.is_file() and unfold.get("mesh_hash") != common.file_hash(paths.normalized):
+        raise UnfoldError("MESH_CHANGED", "unfold.json không khớp normalized.obj hiện tại (đã chạy lại /prep?): "
+                          "chạy lại /unfold và /pack trước khi xuất.", {})
+    if layout.get("unfold_hash") != common.file_hash(paths.unfold) or layout.get("mesh_hash") != unfold.get("mesh_hash"):
+        raise UnfoldError("LAYOUT_STALE", "layout.json cũ so với unfold.json: chạy lại /pack trước khi xuất.", {})
+
+    W, H = float(layout["paper"]["width_mm"]), float(layout["paper"]["height_mm"])
+    numbers = [pg["number"] for pg in layout["pages"]]
+    if not numbers:
+        raise UnfoldError("NOTHING_TO_EXPORT", "layout.json không có trang nào.", {})
+    warnings: list[dict] = []
+    pages: list[tuple[int, list[dict]]] = []
+    for n in numbers:
+        prims, w = rp.build_page(unfold, layout, n, name, edge_labels=False)
+        prims = [p for p in prims if p["role"] != "label_edge"]
+        pages.append((n, prims))
+        warnings += w
+
+    out = paths.output
+    out.mkdir(parents=True, exist_ok=True)
+    files: list[str] = []
+
+    # one sheet per file
+    wanted = set()
+    for n, prims in pages:
+        f = paths.page_svg(n)
+        wanted.add(f.name)
+        _atomic_write(f, _svg_doc([_svg_page_group(prims, n, H, 0.0)], W, H))
+        files.append(paths.rel(f))
+    for old in out.glob("pattern_p*.svg"):
+        if old.name not in wanted:
+            old.unlink()
+
+    # all pages stacked, page 1 on top
+    groups = [_svg_page_group(prims, n, H, k * H) for k, (n, prims) in enumerate(pages)]
+    _atomic_write(paths.svg, _svg_doc(groups, W, H * len(pages)))
+    files.append(paths.rel(paths.svg))
+
+    fd, tmp = tempfile.mkstemp(dir=out, prefix=".pattern.pdf.", suffix=".tmp")
+    os.close(fd)
+    try:
+        _pdf(Path(tmp), pages, W, H, f"{name} - UNFOLD")
+        os.chmod(tmp, _umask_mode())
+        os.replace(tmp, paths.pdf)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    files.append(paths.rel(paths.pdf))
+
+    summary = {"pages": len(pages), "paper": layout["paper"]["name"], "size_mm": [W, H],
+               "labels_omitted": sum(1 for w in warnings if w["code"] == "LABEL_OMITTED")}
+    return {"project": name, "summary": summary, "warnings": warnings, "files": sorted(files)}
+
+
+def _main(argv: list[str]) -> dict:
+    ap = argparse.ArgumentParser(prog="export_print.py", description="Xuất PDF/SVG để in.")
+    ap.add_argument("name")
+    args = ap.parse_args(argv)
+    return run(args.name)
+
+
+main = common.cli("export_print", _main)
+
+if __name__ == "__main__":
+    sys.exit(main())

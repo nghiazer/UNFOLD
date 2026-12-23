@@ -1,0 +1,303 @@
+# UNFOLD interface contract
+
+Single source of truth for how the scripts talk to each other. Code, tests and
+the `.claude/` docs all follow this file. If something here is wrong or missing,
+say so and have it changed here first; do not diverge silently.
+
+## 1. Conventions
+
+- 3D is right-handed, up axis = **+Z**. glTF/GLB (Y-up) is rotated to Z-up in `mesh_prep`. OBJ/STL are taken as Z-up unless `--up y`.
+- Every 2D coordinate and length written by `unfold.py` and later is in **mm**.
+- Front faces are CCW in 3D seen from outside, and CCW in 2D (positive signed area). Never mirrored. The printed side is the **outside** of the model.
+- Page coordinates: origin at the **bottom-left** of the sheet, x right, y up. SVG output flips y at draw time only.
+- IDs: `E001` mesh edge, `P001` seam pair, `I1` island. Zero-padded to at least 3 digits for E/P, none for I. Face and vertex indices are 0-based ints.
+- Python 3.10+, `pathlib` everywhere, UTF-8 everywhere, code and JSON keys in English, user-facing `message` strings in Vietnamese.
+- Run as `.venv/bin/python scripts/<script>.py …` from the repo root (`.venv\Scripts\python.exe` on Windows). Scripts must also work from any cwd: resolve the repo root from `__file__`.
+- Tests: `.venv/bin/python -m pytest tests -q`.
+- Env var `UNFOLD_PROJECTS_DIR` overrides `<repo>/projects` (used by tests).
+
+## 2. Layout of a project
+
+```
+projects/<name>/
+  input/<original file>           read-only copy, never modified
+  state.json                      user intent: settings and overrides
+  work/normalized.obj             v/f only, welded, outward normals, source units, Z-up
+  work/uv_source.json             UV/material metadata for phase 2 (only if the input had it)
+  work/mesh_report.json
+  work/preview_3d.png             4 views
+  work/unfold.json
+  work/unfold_cache.json          optional, safe to delete
+  work/unfold_preview.png         all islands, unpacked, with IDs
+  work/layout.json
+  work/page_01.png …              one per page
+  output/pattern.pdf
+  output/pattern.svg              all pages stacked vertically, page 1 on top; equals the sheet size when there is one page
+  output/pattern_p01.svg …        one exact sheet each
+  output/assembly_guide.md
+```
+Name: `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
+
+## 3. Script output protocol
+
+- stdout: exactly **one** JSON object, short (no vertex/face dumps), at least:
+  `{"ok": true, "script": "unfold", "project": "x", "summary": {…}, "warnings": [W…], "files": ["work/unfold.json"]}`
+- On failure: `{"ok": false, "script": …, "project": …, "error": {"code": "JOIN_OVERLAP", "message": "…", "details": {…}}, "warnings": []}` and exit code 1. Bad usage exits 2 (argparse).
+- Logs go to stderr. At most 20 warnings on stdout, then `"warnings_total"`; the full list is in the JSON file.
+- Warning object: `{"code": "FLAP_OVERLAP", "message": "…", "edge": "E012"?, "pair": "P003"?, "island": "I1"?, "page": 1?, …}`.
+- JSON files are written atomically (temp file in the same folder, then `os.replace`), indent 2, `ensure_ascii=False`.
+- Each script exposes `main(argv: list[str] | None = None) -> int`, and a pure `run(...)` that raises `common.UnfoldError(code, message, details)`.
+
+## 4. `state.json`
+
+```json
+{
+  "version": 1,
+  "name": "demo",
+  "source_file": "input/model.obj",
+  "mesh_hash": null,
+  "settings": {
+    "height_mm": 150.0, "flap_width_mm": 5.0, "fold_threshold_deg": 3.0,
+    "paper": "A4", "margin_mm": 10.0, "padding_mm": 4.0, "weld_epsilon": 1e-5
+  },
+  "pair_registry": {"E012": "P001"},
+  "next_pair": 2,
+  "overrides": {
+    "edges": {"E012": "force_cut"},
+    "flaps": {"E012": {"flip_side": true, "hidden": false}},
+    "islands": [
+      {"faces": [0, 1, 2], "page": 1, "x": 20.0, "y": 30.0, "anchor_angle": 90.0}
+    ]
+  }
+}
+```
+- `edges` values: `force_cut` | `force_join`. `flaps` is keyed by **edge ID** (pair IDs are resolved through the registry), so an override survives a seam that disappears and comes back. For edges with 3+ faces the key is the registry key (`E012#1`).
+- Pair IDs are allocated once per edge and never reused. Edges with 3+ faces use registry keys `E012#1`, `E012#2`.
+- Island lock: matched by exact face set. `x`,`y` = lower-left corner of the rotated footprint bbox (faces + visible flaps) on the sheet, mm. `anchor_angle` = page direction of the island's anchor edge (section 6), so a lock survives re-orientation after a height or paper change: page rotation = `anchor_angle - anchor_deg`, normalised to [0, 360). A legacy lock with `rotation` instead is read as a page rotation. `project.py island --rotate DEG` takes the page rotation the user sees in layout.json and stores the matching `anchor_angle`. A lock whose face set matches no island is **stale**: kept in state, skipped, warning `LOCK_STALE`.
+- `load_state` fills missing keys with defaults and **keeps unknown keys**. A corrupt file raises `STATE_CORRUPT`; never overwrite it with defaults.
+- `mesh_hash`: sha256 of `normalized.obj` bytes. Set by `unfold.py` when null. If it differs from the current mesh and any override exists → error `MESH_CHANGED` (needs `--reset`); with no overrides, the registry is restarted and the hash updated.
+- `--reset` clears `overrides`, `pair_registry`, `next_pair`, `mesh_hash`; it keeps `settings`.
+- `height_mm` is the model's extent along +Z: `scale = height_mm / size[2]`. A flat model (zero z-extent) → error `FLAT_MODEL`.
+- CLI flags such as `--height` are persisted into `settings`.
+- **A command that fails must leave `state.json` byte-identical.** Save state only after success.
+
+## 5. `mesh_report.json`
+
+```json
+{
+  "version": 1, "source_file": "input/model.obj", "mesh_hash": "…", "up_axis": "z",
+  "vertices": 12, "faces": 20, "edges": 30, "bodies": 1,
+  "bbox_min": [0,0,0], "bbox_max": [2,1,2], "size": [2,1,2],
+  "surface_area": 14.0, "volume": 3.0,
+  "watertight": true, "winding_consistent": true, "euler": 2,
+  "fixes": {"welded_vertices": 0, "degenerate_faces_removed": 0, "duplicate_faces_removed": 0, "normals_flipped": 0},
+  "boundary_edges": ["E001"], "boundary_loops": 0, "non_manifold_edges": [],
+  "has_uv": false, "has_material": false,
+  "complexity": {"level": "easy|medium|hard|too_many", "recommended_max_faces": 600, "needs_decimation": false},
+  "decimation": null,
+  "warnings": []
+}
+```
+Levels by non-coplanar face groups (connected triangles within 0.5°): ≤40 easy, ≤200 medium, ≤600 hard, else too_many. Source units are unknown until a height is chosen, so nothing here is in mm.
+
+`mesh_prep` runs only when called; nothing re-runs it automatically. `project.py status` reports `normalized.obj` older than the input as stale.
+
+`uv_source.json` (written only if the input has UVs; indices refer to `normalized.obj`):
+`{"version": 1, "mesh_hash": "…", "source_file": "input/model.glb", "materials": [{"name": "…", "image": "path relative to the project or null", "base_color": [r,g,b,a] or null}], "faces": [{"face": 0, "material": 0, "uv": [[u,v],[u,v],[u,v]]}]}`. `uv` follows the vertex order of the normalized face; a face without UVs is left out. After `--decimate`, UVs are dropped with warning `UV_DROPPED`.
+
+Details: `volume` is null when not watertight. `up_axis` is the source axis (GLB: `"y"`), `normalized_up` is always `"z"`. `fixes.t_junctions_split` and `complexity.coplanar_groups` are also written. `decimation` is null or `{target, faces_before, faces_after, applied, blender, blender_version}`. Flags are not persisted: re-running prep with other flags changes the mesh hash. Errors: `MESH_EMPTY`, `MESH_UNREADABLE`, `UNSUPPORTED_FORMAT`, `INPUT_NOT_FOUND`, `BLENDER_NOT_FOUND`, `BLENDER_FAILED`, `BAD_UP`, `BAD_EPSILON`, `BAD_DECIMATE`. Warnings: `OPEN_MESH`, `ORIENTATION_GUESSED`, `NON_MANIFOLD`, `T_JUNCTION`, `UV_DROPPED`.
+
+CLI: `mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y] [--decimate N] [--blender PATH]`. Epsilon is relative to the bbox diagonal. `--decimate` without Blender → error `BLENDER_NOT_FOUND`; never needed otherwise.
+
+## 6. `unfold.json`
+
+```json
+{
+  "version": 1, "mesh_hash": "…", "scale": 75.0,
+  "settings": {"height_mm": 150.0, "flap_width_mm": 5.0, "fold_threshold_deg": 3.0, "paper": "A4", "margin_mm": 10.0},
+  "stats": {
+    "faces": 20, "islands": 2, "seam_pairs": 12, "folds": {"mountain": 9, "valley": 1, "flat": 8},
+    "area_3d_mm2": 0.0, "area_2d_mm2": 0.0, "max_edge_error_mm": 0.0, "cut_length_mm": 0.0,
+    "strategy": "flat_first", "overlap_cuts": 0
+  },
+  "islands": [
+    {
+      "id": "I1", "faces": [0, 1], "area_mm2": 0.0, "anchor_deg": 0.0,
+      "bbox": [0, 0, 100, 80],
+      "outline": [[[x, y], "…closed ring without repeating the first point, CCW; holes CW follow"]],
+      "triangles": [
+        {"face": 0, "vertices": [0, 1, 2], "points": [[x, y], [x, y], [x, y]]}
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "E001", "vertices": [0, 1], "length_mm": 75.0,
+      "kind": "fold|seam|boundary",
+      "fold": "mountain|valley|flat", "visible": true,
+      "angle_deg": 90.0, "dihedral_deg": 90.0,
+      "pair": null, "override": null,
+      "cut_reason": null,
+      "sides": [{"island": "I1", "face": 0, "a": [x, y], "b": [x, y]}]
+    }
+  ],
+  "pairs": [
+    {
+      "id": "P001", "edge": "E003", "fold": "mountain", "angle_deg": 90.0, "length_mm": 75.0,
+      "sides": [{"island": "I1", "face": 0, "a": [x,y], "b": [x,y]}, {"island": "I2", "face": 7, "a": [x,y], "b": [x,y]}],
+      "flap": {
+        "side": 0, "face": 0, "island": "I1", "hidden": false, "flipped": false,
+        "polygon": [[x,y],[x,y],[x,y],[x,y]], "height_mm": 5.0, "taper_deg": 45.0, "overlaps": []
+      }
+    }
+  ],
+  "warnings": []
+}
+```
+- Numbers in the example are illustrative and need not add up.
+- Strategy choice: minimise `islands + 0.25 × (visible flaps that still overlap something)`, then cut length. A pattern with a few more pieces and usable flaps beats one long spiral whose flaps cannot be cut out.
+- Edits are local. The automatic solution depends only on mesh and settings; overrides are applied on top of it as local changes, so cutting or joining one edge leaves unrelated islands exactly as they were, and removing the override (`auto`) restores the previous result byte for byte. The automatic solution may be cached in `work/unfold_cache.json`, keyed by mesh hash, settings and a code version; a missing, stale or corrupt cache is recomputed silently and never changes the result.
+- `force_join` may re-route automatic cuts. `JOIN_CYCLE` is raised only when the join is impossible given the other forced edges and the geometry.
+- Coordinates are per island, full float precision; the bbox (faces + visible flaps) starts at (0, 0).
+- `sides[].a → b` follows the CCW direction of that face, so outward is to the right of a→b. The two sides of a pair therefore run in opposite mesh directions.
+- `angle_deg` is the fold angle away from flat, 0–180 (cube edge = 90). `dihedral_deg` is the interior angle (cube = 90, reflex corner of the L = 270).
+- Sign: for a face with outward normal n1 and a point p on the shared edge, neighbour centroid c2: `dot(c2 - p, n1) < 0` → mountain, `> 0` → valley. `|angle_deg| < fold_threshold_deg` → `flat`, `visible: false`. Seams and pairs carry the sign too, so glued edges are known to be convex or concave.
+- `kind`: `fold` = joined in 2D (tree edges and edges whose two sides coincide in 2D); `seam` = cut, has a pair; `boundary` = single face, cut, no pair, no flap.
+- `cut_reason`: `tree` | `overlap` | `page_size` | `force_cut` | `non_manifold` | null.
+- Edge IDs: unique undirected vertex pairs `(min, max)` of `normalized.obj`, sorted lexicographically, numbered from `E001`. `common.edge_table(faces)` is the only implementation.
+- `anchor_deg`: direction (degrees CCW from +x, in island coordinates) of the 2D edge from vertex `F[f0][0]` to `F[f0][1]`, where f0 is the island's lowest face index. It ties a rotation to the faces rather than to how unfold happened to orient the island.
+- Island IDs: sorted by descending area, ties by lowest face index.
+- Each pair has exactly one flap object, even if hidden. Polygon = `a, b, b', a'` with the base on side `side`, pointing outward. `flipped: true` means the override moved it off the automatically chosen side.
+- Flap height starts at `flap_width_mm`, taper 45°. Short edges: reduce height and increase taper so the top stays ≥ 30 % of the base. A flap that overlaps a face of its own island or another flap there (positive area beyond tolerance): first try the other side (unless overridden), then shrink to no less than 2 mm, then keep it and record `overlaps` + warning `FLAP_OVERLAP`.
+
+CLI: `unfold.py <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--paper A4|Letter] [--margin MM] [--reset]`.
+Error codes: `MESH_CHANGED`, `JOIN_OVERLAP` (details: edge, overlapping face pairs), `JOIN_CYCLE` (details: edge; joining closes a loop that cannot lie flat), `JOIN_TOO_LARGE`, `JOIN_INVALID` (boundary/non-manifold), `FACE_TOO_LARGE` (details: `max_height_mm`), `NOT_PREPARED`, `FLAT_MODEL`, `BAD_SETTING`, `BAD_OVERRIDE`, `UNKNOWN_ID`, `DEGENERATE_FACE`, `EMPTY_MESH`, `INTERNAL_CHECK`. Warnings: `FLAP_OVERLAP`, `NON_MANIFOLD`, `SLIT`.
+
+- `force_cut` really separates the two faces. If forced joins prevent that, the cut is a slit inside one island: its flap is hidden and `SLIT` is warned.
+- `cut_reason: overlap` also covers merges refused because flaps would have no room.
+- Edges with 3+ faces carry `pairs: [ids]`; their pairs carry `key: "E012#1"`.
+
+Island size: at some rotation, the footprint with flaps must fit the printable area reduced by the furniture strip (section 7).
+
+## 7. `layout.json`
+
+```json
+{
+  "version": 1, "mesh_hash": "…", "unfold_hash": "sha256 of unfold.json",
+  "paper": {"name": "A4", "width_mm": 210.0, "height_mm": 297.0}, "margin_mm": 10.0, "padding_mm": 4.0,
+  "pages": [{"number": 1, "islands": ["I1"], "fill_ratio": 0.41}],
+  "placements": [
+    {"island": "I1", "page": 1, "rotation": 90.0, "tx": 0.0, "ty": 0.0, "x": 20.0, "y": 30.0, "w": 100.0, "h": 80.0, "locked": false}
+  ],
+  "warnings": []
+}
+```
+- `page_point = R(rotation, CCW about the origin) · island_point + (tx, ty)`. `x, y, w, h` = resulting footprint bbox.
+- `padding_mm` is the minimum gap between the footprint bboxes of two automatically placed islands on a page.
+- Every island from `unfold.json` fits a page at some rotation, not necessarily a multiple of 90°; packing must find it.
+- Furniture strip: the bottom `common.FURNITURE_MM` (12 mm) inside the margin holds the 50 mm ruler and page label; on page 1 also the legend. Automatic packing never uses it.
+- Warnings: `OUT_OF_MARGIN`, `ISLAND_OVERLAP` (true polygons of two placed footprints), `LOCK_STALE` (also for an invalid or duplicate lock), `ON_FURNITURE` (a locked footprint touches the furniture strip and may cover the ruler), `EMPTY_PAGE` (a lock names a page beyond the count; pages in between stay empty; lock pages are capped at 99). Locked placements are honoured even when they warn.
+- Invalid settings (margin, padding, height…) → `BAD_SETTING`, here and in unfold.
+- CLI: `pack_layout.py <name> [--paper A4|Letter] [--margin MM] [--padding MM] [--height MM]`. If height, paper or margin differ from those in `unfold.json`, it re-runs unfold first through `unfold.run`. Stale or missing `unfold.json` → `NOT_UNFOLDED`.
+
+## 8. Rendering and export
+
+- Page drawing is computed once by `common_draw` helpers inside `render_preview.py` and reused by `export_print.py`, so the preview and the print cannot disagree. Function: `page_primitives(unfold, layout, page_number) -> list[dict]` in page mm, y up: `{"type": "line|polygon|text", "role": "cut|mountain|valley|flap|label_island|label_edge|label_pair|ruler|legend|page_label", …}`.
+- Line styles (from `common.LINE_STYLES`): cut solid 0.35 mm black; mountain dash-dot 0.25 mm; valley even dash 0.25 mm; flap thin light 0.15 mm. Colours in preview: cut black, mountain red, valley blue, flap grey/green fill. Print keeps the same dash patterns so it survives greyscale.
+- A cut edge carrying a visible flap: the base line is a fold line (it is folded, not cut); the flap's three free sides are drawn in the thin light `flap` style (role `flap`, solid), which is also where the scissors go. The side without the flap is a cut line. The base line's style follows the pair's fold sign.
+- Every cut side is drawn: both sides of each pair, every boundary edge, and the unpaired leftover side of an edge with 3+ faces.
+- Both sides of a seam show the pair ID (`P001`), inside the face next to the edge. Edge IDs (`E012`) appear in the preview for seams and visible folds. The printed PDF/SVG shows pair and island IDs but not edge IDs.
+- Labels are rotated to stay readable (never upside down), shrink on short edges, and have a leader or are omitted with warning `LABEL_OMITTED` if below the minimum readable size.
+- Preview: 150 dpi, faint 20 mm grid with coordinates, margin box.
+- SVG: `width="210mm" height="297mm" viewBox="0 0 210 297"`; one ruler group per page, `id="ruler-50mm-p1"`, `ruler-50mm-p2`… with `class="ruler"` and `data-page`, containing a main line of exactly 50 units. Groups with `class` = role. Page groups `id="page-1"`.
+- Dashes are real dash patterns (`stroke-dasharray`, PDF `d` operator), never separate short segments.
+- PDF: reportlab, MediaBox = sheet size in points, ruler line exactly 50 mm, text "50 mm" extractable. Embedded DejaVu Sans from matplotlib.
+- CLI: `render_preview.py <name>`; `export_print.py <name>`. Stale layout (hash mismatch) → `LAYOUT_STALE`; unfold.json whose `mesh_hash` differs from the current normalized.obj → `MESH_CHANGED` (export never writes an outdated pattern).
+- Speed: after an edit, `render_preview.run` should take at most about 2 s for a 320-face model on 5 pages; redraw only what changed if needed, but the output must stay identical to a full redraw.
+
+## 9. `project.py`
+
+```
+project.py new <name> <path_3d>
+project.py seam <name> cut|join|auto <edge_id>
+project.py flap <name> flip|hide|show <pair_id>
+project.py island <name> <island_id> [--page N] [--rotate DEG] [--move X Y] [--unlock]
+project.py status <name>
+project.py qa <name>
+project.py show <name> <what> [<what> …]     # what: E012 | P003 | I2 | pairs | islands | folds
+```
+- `show`: read-only lookup, so nobody needs `python -c` or jq. `{"items": […]}` with compact records and **no coordinates**: edge → id, kind, fold, angle_deg, length_mm, pair, override, cut_reason, islands; pair → id, edge, fold, angle_deg, length_mm, islands `[a, b]`, flap `{island, hidden, flipped, height_mm, overlaps}`; island → id, number of faces, area_mm2, size_mm, pairs, neighbours `{island: [pair ids]}`, and page/x/y/w/h/rotation/locked when packed. `folds` lists only visible folds. Unknown ID → `ID_NOT_FOUND`. Lists are capped at 200 items with `"total"`.
+- `new`: fails with `PROJECT_EXISTS` if present. Copies the file (and for `.obj` its `.mtl`/textures if found), then `chmod a-w`.
+- `seam`: builds the new state in memory, calls `unfold.run` with it; saves state only if it succeeds. Accepts a pair ID too and resolves it. `auto` removes the override.
+- `flap flip` toggles `flip_side`. `hide`/`show` set `hidden`. Then re-runs unfold.
+- `island`: starts from the current placement in `layout.json`. `--move X Y` sets the absolute lower-left corner on the sheet in mm. `--rotate` sets the absolute rotation, keeping the footprint centre when no `--move`. Saves the lock, re-runs pack.
+- After `seam`/`flap`, if `layout.json` existed it re-runs pack too, then previews.
+- After a successful export with nothing stale, `status.next_step` is null and the summary says the pattern is ready to print.
+- `qa` must never suggest hiding the only flap of a seam as a routine fix; for tiny flaps it suggests a larger `--flap-width`, a larger `--height`, or `/edit-seam … join` where the join is possible.
+- `status`: stage reached, pages, islands, pairs, override counts, outstanding warnings, stale files, `next_step` (a slash command).
+- `qa`: machine checks over the JSON files, independent of the numbers the scripts reported: triangle areas and orientation, edge lengths against normalized.obj × scale, intra-island overlap, flap overlaps, page overflow, island overlap on a page, narrow corners (< 10°), short edges (< 3 mm), tiny flaps. Output `{"pass": bool, "issues": [{"severity": "error|warning|info", "code", "message", ids…, "suggestion": "/edit-flap … "}]}`.
+- Unknown project → `PROJECT_NOT_FOUND`. `status` never fails on missing files: it reports the stage. `qa` without `normalized.obj` → `NOT_PREPARED`, without `unfold.json` → `NOT_UNFOLDED`; without `layout.json` it checks the unfold only and adds an info issue `NOT_PACKED`.
+- `project.py` imports the other scripts lazily, inside functions.
+
+## 10. `common.py` public API
+
+```python
+ROOT, PAPER_SIZES, LINE_STYLES, FURNITURE_MM = 12.0, DEFAULT_SETTINGS, EPS_AREA_MM2 = 1e-6
+class UnfoldError(Exception): code, message, details
+@dataclass(frozen=True) class ProjectPaths: root, input, work, output, state, normalized, mesh_report, unfold, layout …
+projects_dir() -> Path
+get_paths(name, must_exist=True) -> ProjectPaths          # validates the name
+default_state(name, source_file) -> dict
+load_state(paths) -> dict
+save_state(paths, state) -> None
+clear_overrides(state) -> None
+has_overrides(state) -> bool
+write_json(path, obj), read_json(path)                    # atomic write
+file_hash(path) -> str
+load_normalized(paths) -> (vertices float64 (n,3), faces int64 (m,3))   # exact text parse, no trimesh processing
+write_normalized(path, vertices, faces)                    # repr-precision floats
+edge_table(faces) -> EdgeTable                             # .edges (k,2), .ids [str], .edge_faces: list[list[(face, local_edge)]], .index {(a,b): i}
+resolve_registry_key(state, any_id), resolve_edge_id(state, any_id)   # P/E id, case-insensitive; see docstrings
+warn(code, message, **ids) -> dict
+emit_ok(script, project, summary, warnings, files) -> int
+emit_error(script, project, err) -> int
+cli(script, fn) -> wrapper turning UnfoldError into the protocol above
+paper_size(name) -> (w, h)
+printable_rect(paper, margin, furniture=True) -> (x0, y0, x1, y1)
+```
+`local_edge` i joins face vertices i and (i+1)%3.
+
+`run` signatures:
+```python
+mesh_prep.run(name, weld_epsilon=None, up="z", decimate=None, blender=None) -> dict   # returns the stdout summary payload
+unfold.run(name, state=None, *, height=None, flap_width=None, fold_threshold=None, paper=None, margin=None, reset=False) -> dict
+    # state given → use it instead of the file; always saves state on success
+pack_layout.run(name, state=None, *, height=None, paper=None, margin=None, padding=None) -> dict
+render_preview.run(name, which="auto") -> dict             # "unfold" | "pages" | "auto" (whatever exists and is fresh)
+export_print.run(name) -> dict
+```
+All return `{"summary": …, "warnings": […], "files": […]}`.
+
+## 11. Fixtures
+
+`sample_meshes.py [--out DIR]` writes OBJ files with outward normals, resting on z = 0, centred is not required:
+- `cube.obj` 1×1×1, 8 v, 12 f. `tetrahedron.obj` regular, 4 v, 4 f.
+- `house.obj` box with a gable roof, closed, 10 v, 16 f, convex.
+- `l_shape.obj` extruded L (outer 2×2, thickness 1, depth 1), standing upright so the profile is in XZ, 12 v, 20 f, exactly one concave dihedral edge (270° interior), watertight.
+
+Functions `cube()`, `tetrahedron()`, `house()`, `l_shape()` return `(vertices, faces)`; `FIXTURES` maps name → function.
+
+## 12. File ownership
+
+| Files | Owner task |
+|---|---|
+| `docs/`, `requirements.txt`, `.gitignore` | orchestrator |
+| `scripts/common.py`, `scripts/project.py` | 1 |
+| `scripts/sample_meshes.py`, `tests/fixtures/` | 2 |
+| `CLAUDE.md`, `.claude/**/*.md` | 3 |
+| `.claude/settings.json`, `.claude/hooks/`, `tests/test_guard.py` | 4 |
+| `scripts/mesh_prep.py` | 5 |
+| `scripts/unfold.py` | 6 |
+| `tests/test_invariants.py`, `tests/conftest.py` | 7 |
+| `scripts/pack_layout.py` | 8 |
+| `scripts/render_preview.py`, `scripts/export_print.py` | 9 |

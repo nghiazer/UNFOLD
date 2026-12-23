@@ -1,0 +1,205 @@
+"""Write small closed sample meshes (OBJ) used as test fixtures.
+
+Usage: .venv/bin/python scripts/sample_meshes.py [--out DIR]
+
+All meshes are Z-up, rest on z = 0, have outward (CCW seen from outside) faces
+and no T-junctions. Self-contained on purpose: does not import common.py.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_OUT = REPO_ROOT / "tests" / "fixtures"
+
+
+def cube():
+    """Unit cube [0,1]^3, 8 vertices, 12 triangles."""
+    v = np.array(
+        [
+            [0, 0, 0],  # 0
+            [1, 0, 0],  # 1
+            [1, 1, 0],  # 2
+            [0, 1, 0],  # 3
+            [0, 0, 1],  # 4
+            [1, 0, 1],  # 5
+            [1, 1, 1],  # 6
+            [0, 1, 1],  # 7
+        ],
+        dtype=float,
+    )
+    f = np.array(
+        [
+            [0, 2, 1], [0, 3, 2],  # bottom (-Z)
+            [4, 5, 6], [4, 6, 7],  # top (+Z)
+            [0, 1, 5], [0, 5, 4],  # front (-Y)
+            [2, 3, 7], [2, 7, 6],  # back (+Y)
+            [3, 0, 4], [3, 4, 7],  # left (-X)
+            [1, 2, 6], [1, 6, 5],  # right (+X)
+        ],
+        dtype=np.int64,
+    )
+    return v, f
+
+
+def tetrahedron():
+    """Regular tetrahedron with edge length 1, resting on z = 0."""
+    base = np.array(
+        [
+            [1, 1, 1],
+            [1, -1, -1],
+            [-1, 1, -1],
+            [-1, -1, 1],
+        ],
+        dtype=float,
+    )
+    # Edge length of the base set is 2*sqrt(2); scale to 1.
+    v = base / (2.0 * np.sqrt(2.0))
+    v[:, 2] -= v[:, 2].min()  # rest on z = 0
+    f = np.array(
+        [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]],
+        dtype=np.int64,
+    )
+    # Orient every face outward: the centroid of a convex solid lies inside,
+    # so a face normal pointing away from it is outward.
+    centre = v.mean(axis=0)
+    for i, (a, b, c) in enumerate(f):
+        n = np.cross(v[b] - v[a], v[c] - v[a])
+        face_c = (v[a] + v[b] + v[c]) / 3.0
+        if np.dot(n, face_c - centre) < 0:
+            f[i] = [a, c, b]
+    return v, f
+
+
+def house():
+    """Box 2 x 1 x 1 with a gable roof (ridge along X), closed, convex.
+
+    10 vertices, 16 triangles. Walls and roof sit on z = 0.
+    """
+    v = np.array(
+        [
+            [0.0, 0.0, 0.0],   # 0 base
+            [2.0, 0.0, 0.0],   # 1
+            [2.0, 1.0, 0.0],   # 2
+            [0.0, 1.0, 0.0],   # 3
+            [0.0, 0.0, 1.0],   # 4 eave
+            [2.0, 0.0, 1.0],   # 5
+            [2.0, 1.0, 1.0],   # 6
+            [0.0, 1.0, 1.0],   # 7
+            [0.0, 0.5, 1.5],   # 8 ridge
+            [2.0, 0.5, 1.5],   # 9 ridge
+        ],
+        dtype=float,
+    )
+    f = np.array(
+        [
+            [0, 2, 1], [0, 3, 2],  # floor (-Z)
+            [0, 1, 5], [0, 5, 4],  # front wall (-Y)
+            [1, 2, 6], [1, 6, 5],  # right wall (+X)
+            [2, 3, 7], [2, 7, 6],  # back wall (+Y)
+            [3, 0, 4], [3, 4, 7],  # left wall (-X)
+            [4, 5, 9], [4, 9, 8],  # front roof slope (-Y, +Z)
+            [6, 7, 8], [6, 8, 9],  # back roof slope (+Y, +Z)
+            [7, 4, 8],             # left gable (-X)
+            [5, 6, 9],             # right gable (+X)
+        ],
+        dtype=np.int64,
+    )
+    return v, f
+
+
+# L profile in the XZ plane (x, z), counter-clockwise. Outer box 2 x 2,
+# thickness 1. Vertex P3 = (1, 1) is the single reflex (270 deg) corner.
+_L_PROFILE = [(0, 0), (2, 0), (2, 1), (1, 1), (1, 2), (0, 2)]
+
+
+def l_shape():
+    """L-shaped prism: profile in XZ, extruded along +Y by depth 1.
+
+    12 vertices, 20 triangles, watertight, one concave mesh edge.
+    Vertex i is the profile corner at y = 0; vertex 6 + i is the same corner
+    at y = 1. The caps are a fan from corner 0 using only profile corners.
+    """
+    n = len(_L_PROFILE)
+    v = np.zeros((2 * n, 3), dtype=float)
+    for i, (x, z) in enumerate(_L_PROFILE):
+        v[i] = [x, 0.0, z]
+        v[n + i] = [x, 1.0, z]
+
+    # Fan triangulation of the L from corner 0 (valid: L is star-shaped from
+    # corner 0). Areas sum to 3 = 2*2 - 1*1.
+    fan = [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)]
+    faces = []
+    # Cap at y = 0 faces -Y: profile order is CCW in (x, z), which gives -Y.
+    for a, b, c in fan:
+        faces.append([a, b, c])
+    # Cap at y = 1 faces +Y: reverse the winding.
+    for a, b, c in fan:
+        faces.append([n + a, n + c, n + b])
+    # Side walls: each profile edge (i, i+1) becomes a quad split in two.
+    for i in range(n):
+        j = (i + 1) % n
+        bi, bj = i, j
+        ti, tj = n + i, n + j
+        faces.append([bj, bi, ti])
+        faces.append([bj, ti, tj])
+
+    f = np.array(faces, dtype=np.int64)
+    return v, f
+
+
+FIXTURES = {
+    "cube": cube,
+    "tetrahedron": tetrahedron,
+    "house": house,
+    "l_shape": l_shape,
+}
+
+
+def to_obj_text(vertices, faces) -> str:
+    lines = ["# generated by scripts/sample_meshes.py"]
+    for x, y, z in np.asarray(vertices, dtype=float):
+        lines.append(f"v {float(x)!r} {float(y)!r} {float(z)!r}")
+    for a, b, c in np.asarray(faces, dtype=np.int64):
+        lines.append(f"f {int(a) + 1} {int(b) + 1} {int(c) + 1}")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Write sample OBJ fixtures.")
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT,
+                        help="output directory (default: tests/fixtures)")
+    args = parser.parse_args(argv)
+
+    out_dir: Path = args.out.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    files = []
+    summary = {}
+    for name, fn in FIXTURES.items():
+        v, f = fn()
+        path = out_dir / f"{name}.obj"
+        path.write_text(to_obj_text(v, f), encoding="utf-8")
+        files.append(path.name)
+        summary[name] = {"vertices": int(len(v)), "faces": int(len(f))}
+
+    result = {
+        "ok": True,
+        "script": "sample_meshes",
+        "project": None,
+        "summary": {"written": len(files), "meshes": summary, "dir": str(out_dir)},
+        "warnings": [],
+        "files": files,
+    }
+    sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

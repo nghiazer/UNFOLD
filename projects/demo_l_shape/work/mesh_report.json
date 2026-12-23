@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "source_file": "input/l_shape.obj",
+  "mesh_hash": "3f9e8f3ad28163192879f1dd3035a7596b48014a987a75cfda18e671c61b0e84",
+  "up_axis": "z",
+  "normalized_up": "z",
+  "weld_epsilon": 1e-05,
+  "weld_distance": 3.0000000000000004e-05,
+  "vertices": 12,
+  "faces": 20,
+  "edges": 30,
+  "bodies": 1,
+  "bbox_min": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "bbox_max": [
+    2.0,
+    1.0,
+    2.0
+  ],
+  "size": [
+    2.0,
+    1.0,
+    2.0
+  ],
+  "surface_area": 14.0,
+  "volume": 3.0,
+  "watertight": true,
+  "winding_consistent": true,
+  "euler": 2,
+  "fixes": {
+    "welded_vertices": 0,
+    "degenerate_faces_removed": 0,
+    "duplicate_faces_removed": 0,
+    "normals_flipped": 0,
+    "t_junctions_split": 0
+  },
+  "boundary_edges": [],
+  "boundary_loops": 0,
+  "non_manifold_edges": [],
+  "has_uv": false,
+  "has_material": false,
+  "uv_source_written": false,
+  "complexity": {
+    "level": "easy",
+    "recommended_max_faces": 600,
+    "needs_decimation": false,
+    "coplanar_groups": 8
+  },
+  "decimation": null,
+  "warnings": []
+}

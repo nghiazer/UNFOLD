@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "mesh_hash": "3f9e8f3ad28163192879f1dd3035a7596b48014a987a75cfda18e671c61b0e84",
+  "unfold_hash": "6244e7a8615b0df90db5898f74914a93d40a4f3dcb849e0c62def176ce5fbac4",
+  "paper": {
+    "name": "A4",
+    "width_mm": 210.0,
+    "height_mm": 297.0
+  },
+  "margin_mm": 10.0,
+  "padding_mm": 4.0,
+  "pages": [
+    {
+      "number": 1,
+      "islands": [
+        "I2"
+      ],
+      "fill_ratio": 0.6221
+    },
+    {
+      "number": 2,
+      "islands": [
+        "I1"
+      ],
+      "fill_ratio": 0.7056
+    },
+    {
+      "number": 3,
+      "islands": [
+        "I3"
+      ],
+      "fill_ratio": 0.3491
+    }
+  ],
+  "placements": [
+    {
+      "island": "I1",
+      "page": 2,
+      "rotation": 0.0,
+      "tx": 10.0,
+      "ty": 22.0,
+      "x": 10.0,
+      "y": 22.0,
+      "w": 160.00000000000009,
+      "h": 230.0000000000001,
+      "locked": false
+    },
+    {
+      "island": "I2",
+      "page": 1,
+      "rotation": 0.0,
+      "tx": 10.0,
+      "ty": 22.0,
+      "x": 10.0,
+      "y": 22.0,
+      "w": 160.00000000000006,
+      "h": 235.0,
+      "locked": false
+    },
+    {
+      "island": "I3",
+      "page": 3,
+      "rotation": 0.0,
+      "tx": 10.0,
+      "ty": 22.0,
+      "x": 10.0,
+      "y": 22.0,
+      "w": 75.00000000000007,
+      "h": 235.00000000000006,
+      "locked": false
+    }
+  ],
+  "warnings": []
+}
