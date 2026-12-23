@@ -13,6 +13,6 @@
 .venv/bin/python scripts/project.py show <ten> folds         # chỉ các đường gập nhìn thấy
 ```
 
-  Windows: `.venv/Scripts/python.exe scripts/project.py show ...`. ID không có thì `ID_NOT_FOUND`. Danh sách cắt ở 200 mục (có `total`).
+  Windows: `.venv/Scripts/python.exe scripts/project.py show ...`. ID không có thì `ID_NOT_FOUND`. Danh sách cắt ở 200 mục (có `total`); thêm `--all` để lấy hết, hoặc `--offset N --limit N` để xem từng phần.
 - Cảnh báo: stdout chỉ có tối đa 20; danh sách đầy đủ nằm trong trường `warnings` của file JSON tương ứng.
 - Muốn tình trạng tổng quát: `project.py status <ten>`, không tự đọc nhiều file.

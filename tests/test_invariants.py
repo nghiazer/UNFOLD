@@ -24,7 +24,7 @@ import sample_meshes
 from conftest import CASES, finned_cube, open_box, ring, sha
 
 FOUR = ["cube", "tetrahedron", "house", "l_shape"]
-ALL = list(CASES)
+ALL = [c for c in CASES if c != "uvsphere40"]  # uvsphere40 only serves the qa label test
 LEN_TOL = 1e-6      # mm
 AREA_TOL = 1e-6     # mm2, common.EPS_AREA_MM2
 PRINT_TOL = 0.02    # mm, rounding allowed in SVG/PDF coordinates
@@ -500,6 +500,31 @@ def test_self_overlap_ignores_float_noise_but_not_thin_overlaps():
     assert convex_overlap(sq, [[1, 1], [3, 1], [3, 3], [1, 3]]) == pytest.approx(1.0)
     assert convex_overlap(sq, [[2, 0], [4, 0], [4, 2]]) == 0.0
     assert convex_overlap(sq[::-1], [[0.5, 0.5], [1.5, 0.5], [1, 1.5]]) == pytest.approx(0.5)
+
+
+def test_self_label_measurement(ref):
+    u = ref[0]
+    pl = {"island": "I1", "page": 1, "rotation": 90.0, "tx": 150.0, "ty": 30.0}
+    lay = {"placements": [pl]}
+    pair = u["pairs"][0]
+    at = page_transform(pl)
+    texts = []
+    for i, x in enumerate(pair["sides"]):  # just inside each side, as a renderer would put it
+        a, b = np.array(x["a"]), np.array(x["b"])
+        d = (b - a) / dist(a, b)
+        texts.append((pair["id"], at((a + b) / 2 + 2.0 * np.array([-d[1], d[0]]))))
+    texts.append(("I1", at(u["islands"][0]["triangles"][0]["points"][0]) + 0.0))
+    texts.append(("P999", (5.0, 5.0)))
+    body = "".join(f'<text x="{x:.4f}" y="{297 - y:.4f}">{t}</text>' for t, (x, y) in texts)
+    import tempfile
+    from pathlib import Path
+    path = Path(tempfile.mkdtemp()) / "s.svg"
+    path.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">'
+                    + body + '<text x="2" y="290">' + u["pairs"][1]["id"] + "</text></svg>")
+    found, problems = measure_labels(u, lay, [path], 297.0)
+    assert found[1]["pairs"][pair["id"]] == [True, True] and found[1]["islands"] == {"I1": True}
+    assert any("waste paper" in x and u["pairs"][1]["id"] in x for x in problems)
+    assert any("P999" in x for x in problems)
 
 
 def test_self_detects_mirrored_triangle(ref):
@@ -1818,3 +1843,245 @@ def test_render_after_edit_is_fast(clone, capsys):
     with capsys.disabled():
         print(f"\n[timing] render_preview icosphere (320 faces) after an edit: {took:.2f} s")
     assert took < 6.0, f"render_preview took {took:.2f} s"
+
+
+# ==========================================================================
+# Pair and island labels (contract section 8, labels.json; qa label codes)
+# ==========================================================================
+
+LABEL_CASES = FOUR + ["icosphere", "uvsphere"]
+
+
+def svg_text_anchors(root, H):
+    """[(text, (x, y) page mm, y up)] from <text> x/y (or its first tspan) through all transforms."""
+    out = []
+    for el, M, _ in walk(root):
+        if not el.tag.endswith("}text"):
+            continue
+        src = el if el.get("x") is not None else next((c for c in el if c.get("x") is not None), el)
+        x, y = (numbers(src.get(k) or "0")[:1] or [0.0] for k in ("x", "y"))
+        px, py = (M @ [x[0], y[0], 1])[:2]
+        out.append(("".join(el.itertext()).strip(), (float(px), H - float(py))))
+    return out
+
+
+def point_in_convex(pt, poly, tol=1e-6):
+    P = ring_of(poly)
+    d = np.roll(P, -1, axis=0) - P
+    return bool((d[:, 0] * (pt[1] - P[:, 1]) - d[:, 1] * (pt[0] - P[:, 0]) >= -tol * np.hypot(d[:, 0], d[:, 1])).all())
+
+
+def page_transform(pl):
+    t = math.radians(pl["rotation"])
+    R = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
+    return lambda p: R @ np.array(p, float) + [pl["tx"], pl["ty"]]
+
+
+def measure_labels(u, lay, sheet_paths, H):
+    """Printed labels per page, measured from the SVG sheets.
+
+    Returns ({page: {"pairs": {pid: [side0, side1]}, "islands": {iid: True}}}, problems).
+    A label counts for the side of its pair nearest to it, among sides on the island it sits on.
+    """
+    pairs = {p["id"]: p for p in u["pairs"]}
+    found, out = {}, []
+    for n, path in enumerate(sheet_paths, 1):
+        page = found.setdefault(n, {"pairs": {}, "islands": {}})
+        pieces = []  # (island, polygon on page)
+        where = {}
+        for pl in (q for q in lay["placements"] if q["page"] == n):
+            at = page_transform(pl)
+            where[pl["island"]] = at
+            pieces += [(pl["island"], np.array([at(c) for c in ring_of(q)])) for q in footprint(u, pl["island"])]
+        root = load_svg(path)[0]
+        for text, pt in svg_text_anchors(root, H):
+            for word in re.findall(r"\b[PI]\d+\b", text):
+                home = {isl for isl, poly in pieces if point_in_convex(pt, poly, 1e-3)}
+                if word.startswith("I"):
+                    if word in where:
+                        if word not in home:
+                            out.append(f"page {n}: label {word} at {np.round(pt, 2).tolist()} is not on island {word}")
+                        page["islands"][word] = True
+                    continue
+                pair = pairs.get(word)
+                if pair is None:
+                    out.append(f"page {n}: label {word} names no pair")
+                    continue
+                sides = [(i, x) for i, x in enumerate(pair["sides"]) if x["island"] in home and x["island"] in where]
+                if not sides:
+                    out.append(f"page {n}: label {word} at {np.round(pt, 2).tolist()} is on waste paper or on the wrong island")
+                    continue
+
+                def gap(item):
+                    _, x = item
+                    a, b = where[x["island"]](x["a"]), where[x["island"]](x["b"])
+                    t = np.clip((np.array(pt) - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+                    return float(np.linalg.norm(a + t * (b - a) - pt))
+
+                i, _ = min(sides, key=gap)
+                page["pairs"].setdefault(word, [False, False])[i] = True
+    return found, out
+
+
+_LABEL_RUNS: dict = {}
+
+
+def labels_on_print(p):
+    """Export once per project (labels.json is the print variant), then measure the sheets.
+
+    Returns (export result, unfold, layout, measured, problems, labels.json as written by that export).
+    """
+    if p.name not in _LABEL_RUNS:
+        result = p.run("export_print")
+        u, lay = p.read_unfold(), p.read_layout()
+        labels = common.read_json(p.paths.work / "labels.json")
+        measured, problems = measure_labels(u, lay, sheets(p), lay["paper"]["height_mm"])
+        _LABEL_RUNS[p.name] = (result, u, lay, measured, problems, labels, sha(p.paths.layout))
+    result, u, lay, measured, problems, labels, layout_hash = _LABEL_RUNS[p.name]
+    return result, u, lay, measured, list(problems), labels, layout_hash
+
+
+@pytest.mark.parametrize("case", LABEL_CASES)
+def test_every_pair_is_labelled_on_its_island(case, get_case):
+    p = get_case(case)
+    p.pack()
+    result, u, lay, measured, problems, labels, layout_hash = labels_on_print(p)
+    explained = {w.get("pair") for w in result["warnings"] + lay.get("warnings", []) if w["code"] == "LABEL_OMITTED"}
+    printed = defaultdict(lambda: [False, False])
+    for page in measured.values():
+        for pid, sides in page["pairs"].items():
+            printed[pid] = [a or b for a, b in zip(printed[pid], sides)]
+    for pair in u["pairs"]:
+        got = printed[pair["id"]]
+        if not any(got):
+            problems.append(f"{pair['id']} ({pair['sides'][0]['island']}/{pair['sides'][1]['island']}): no ID on either side")
+        elif not all(got) and pair["id"] not in explained:
+            problems.append(f"{pair['id']}: side {got.index(False)} unlabelled without LABEL_OMITTED")
+    for isl in u["islands"]:
+        if not any(page["islands"].get(isl["id"]) for page in measured.values()):
+            problems.append(f"{isl['id']}: island ID not printed")
+    assert labels["layout_hash"] == layout_hash
+    check(problems)
+
+
+@pytest.mark.parametrize("case", LABEL_CASES)
+def test_labels_json_matches_printed_svg(case, get_case):
+    p = get_case(case)
+    p.pack()
+    _, u, lay, measured, _, labels, _ = labels_on_print(p)
+    check(labels_json_problems(u, lay, measured, labels))
+
+
+def labels_json_problems(u, lay, measured, labels):
+    out = []
+    pages = {int(k): v for k, v in labels["pages"].items()}
+    if sorted(pages) != sorted(measured):
+        out.append(f"labels.json pages {sorted(pages)}, printed pages {sorted(measured)}")
+    for n, got in measured.items():
+        said = pages.get(n, {})
+        on_page = {pl["island"] for pl in lay["placements"] if pl["page"] == n}
+        for pair in u["pairs"]:
+            here = [x["island"] in on_page for x in pair["sides"]]
+            if not any(here):
+                continue
+            want = [a and b for a, b in zip(got["pairs"].get(pair["id"], [False, False]), here)]
+            claim = [bool(a) and b for a, b in zip(said.get("pairs", {}).get(pair["id"], {}).get("sides", [False, False]), here)]
+            if want != claim:
+                out.append(f"page {n} {pair['id']}: labels.json says {claim}, the SVG prints {want}")
+        for iid in on_page:
+            if bool(said.get("islands", {}).get(iid)) != bool(got["islands"].get(iid)):
+                out.append(f"page {n} {iid}: labels.json says {said.get('islands', {}).get(iid)}, SVG {got['islands'].get(iid)}")
+    return out
+
+
+def test_uvsphere_height_gives_realistic_seams(get_case):
+    p = get_case("uvsphere")
+    u = p.unfold_json()
+    shortest = min(x["length_mm"] for x in u["pairs"])
+    assert shortest >= 5.0 - 1e-6, f"shortest seam {shortest} mm at {CASES['uvsphere']} mm height"
+
+
+def test_qa_reports_every_unlabelled_pair(get_case):
+    """At 40 mm the pole seams are ~2 mm; whatever stays unlabelled must fail qa."""
+    p = get_case("uvsphere40")
+    p.pack()
+    _, u, lay, measured, _, labels, _ = labels_on_print(p)
+    check(labels_json_problems(u, lay, measured, labels))
+    said = defaultdict(lambda: [False, False])
+    for page in labels["pages"].values():
+        for pid, rec in page.get("pairs", {}).items():
+            said[pid] = [a or bool(b) for a, b in zip(said[pid], rec.get("sides", [False, False]))]
+    unlabelled = {x["id"] for x in u["pairs"] if not any(said[x["id"]])}
+    code, out = project_cmd("qa", p.name)
+    res = out["summary"]
+    flagged = {i.get("pair") for i in res["issues"] if i["code"] == "PAIR_UNLABELED" and i["severity"] == "error"}
+    assert flagged == unlabelled, f"labels.json leaves {sorted(unlabelled)} unlabelled, qa flags {sorted(flagged)}"
+    if unlabelled:
+        assert res["pass"] is False
+    assert not {i["code"] for i in res["issues"]} & {"LABELS_NOT_RENDERED"}, "labels.json is fresh"
+
+
+def test_qa_label_codes(clone):
+    p = clone("house_big", "pack")
+    p.run("export_print")
+    path = p.paths.work / "labels.json"
+    good = common.read_json(path)
+    u = p.read_unfold()
+    base = qa_issues(p.name)
+    assert not {i["code"] for i in base} & {"PAIR_UNLABELED", "LABELS_NOT_RENDERED"}, base[:5]
+
+    def entry(labels, pid, i):
+        page = next(pl["page"] for pl in p.read_layout()["placements"]
+                    if pl["island"] == next(x for x in u["pairs"] if x["id"] == pid)["sides"][i]["island"])
+        rec = labels["pages"].setdefault(str(page), {"pairs": {}, "islands": {}})["pairs"].setdefault(pid, {"sides": [True, True], "methods": [None, None]})
+        return rec
+
+    def qa_with(labels):
+        common.write_json(path, labels)
+        code, out = project_cmd("qa", p.name)
+        return out["summary"]
+
+    whole = copy.deepcopy(good)
+    victim = u["pairs"][0]["id"]
+    for i in (0, 1):
+        entry(whole, victim, i)["sides"][i] = False
+    res = qa_with(whole)
+    assert res["pass"] is False
+    assert any(i["code"] == "PAIR_UNLABELED" and i["severity"] == "error" and i.get("pair") == victim for i in res["issues"]), res["issues"][:5]
+
+    cross = next(x["id"] for x in u["pairs"] if x["sides"][0]["island"] != x["sides"][1]["island"])
+    half = copy.deepcopy(good)
+    entry(half, cross, 1)["sides"][1] = False
+    res = qa_with(half)
+    assert any(i["code"] == "PAIR_HALF_LABELED" and i["severity"] == "warning" and i.get("pair") == cross for i in res["issues"]), res["issues"][:5]
+    assert not any(i["code"] == "PAIR_UNLABELED" and i.get("pair") == cross for i in res["issues"])
+
+    stale = copy.deepcopy(good)
+    stale["layout_hash"] = "0" * 64
+    for labels in (stale, None):
+        if labels is None:
+            path.unlink()
+            code, out = project_cmd("qa", p.name)
+            res = out["summary"]
+        else:
+            res = qa_with(labels)
+        assert any(i["code"] == "LABELS_NOT_RENDERED" for i in res["issues"]), res["issues"][:5]
+
+
+def test_show_pairs_beyond_200(clone):
+    p = clone("icosphere")
+    st = p.state()
+    st["overrides"]["edges"] = {e["id"]: "force_cut" for e in p.read_unfold()["edges"]}
+    p.run("unfold", st)
+    total = len(p.read_unfold()["pairs"])
+    assert total > 200
+    def listing(*extra):
+        code, out = project_cmd("show", p.name, "pairs", *extra)
+        assert code == 0 and out["ok"], out
+        return out.get("items") or out["summary"]
+    capped = listing()
+    capped = capped if isinstance(capped, dict) and "items" in capped else {"items": capped}
+    assert len(capped["items"]) == 200 and capped.get("total") == total, {k: v for k, v in capped.items() if k != "items"}
+    full = listing("--all")
+    ids = [x["id"] for x in (full["items"] if isinstance(full, dict) else full)]
+    assert sorted(ids) == sorted(x["id"] for x in p.read_unfold()["pairs"]), f"--all returned {len(ids)} of {total}"

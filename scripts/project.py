@@ -643,7 +643,7 @@ def _r(x, nd=3):
     return round(float(x), nd) if isinstance(x, (int, float)) else x
 
 
-def cmd_show(name: str, what: list[str]) -> dict:
+def cmd_show(name: str, what: list[str], show_all: bool = False, offset: int = 0, limit: int | None = None) -> dict:
     paths = common.get_paths(name)
     if not paths.unfold.exists():
         raise UnfoldError("NOT_UNFOLDED", "Chưa có work/unfold.json; hãy chạy /unfold trước.")
@@ -720,9 +720,17 @@ def cmd_show(name: str, what: list[str]) -> dict:
                 raise UnfoldError("ID_NOT_FOUND", f"Không có {nid} trong unfold.json.", {"id": nid})
             items.append(fn(table[nid]))
     total = len(items)
-    summary = {"items": items[:SHOW_MAX_ITEMS], "total": total}
-    if total > SHOW_MAX_ITEMS:
+    offset = max(0, int(offset or 0))
+    if show_all:
+        page = items[offset:]
+    else:
+        cap = SHOW_MAX_ITEMS if limit is None else max(1, int(limit))
+        page = items[offset:offset + cap]
+    summary = {"items": page, "total": total, "shown": len(page), "offset": offset}
+    if offset + len(page) < total:
         summary["truncated"] = True
+        summary["next_offset"] = offset + len(page)
+        summary["hint"] = f"Còn {total - offset - len(page)} mục: thêm --all, hoặc --offset {offset + len(page)}."
     return {"project": name, "summary": summary, "warnings": [], "files": []}
 
 
@@ -812,6 +820,54 @@ def _convex_overlap_area(P, Q, tol: float = OVERLAP_DEPTH_TOL_MM) -> float:
         return 0.0
     x, y = clipped[:, 0], clipped[:, 1]
     return abs(0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+
+
+def _check_labels(paths: common.ProjectPaths, layout: dict, unfold: dict, name: str, iss: "_Issues") -> None:
+    """Every pair must show its ID on at least one side (both, between islands); every island its ID."""
+    labels = None
+    if paths.labels.exists():
+        try:
+            labels = common.read_json(paths.labels)
+        except UnfoldError:
+            labels = None
+    if not isinstance(labels, dict) or labels.get("layout_hash") != common.file_hash(paths.layout):
+        iss.add("info", "LABELS_NOT_RENDERED", "Chưa có nhãn in khớp layout hiện tại (work/labels.json thiếu hoặc cũ); chưa kiểm tra nhãn.",
+                f"{SLASH['layout']} {name}")
+        return
+    pair_sides: dict[str, list[bool]] = {}
+    island_ok: set[str] = set()
+    for pg in (labels.get("pages") or {}).values():
+        for pid, rec in ((pg or {}).get("pairs") or {}).items():
+            flags = list((rec or {}).get("sides") or [])
+            cur = pair_sides.setdefault(pid, [False, False])
+            for k, v in enumerate(flags[:2]):
+                cur[k] = cur[k] or bool(v)
+        for iid, ok in ((pg or {}).get("islands") or {}).items():
+            if ok:
+                island_ok.add(iid)
+    for p in unfold.get("pairs", []):
+        pid, eid = p["id"], p.get("edge")
+        flags = pair_sides.get(pid, [False, False])
+        sides = p.get("sides", [])
+        if all(flags):
+            continue
+        length = float(p.get("length_mm") or 0.0)
+        sug = f"{SLASH['unfold']} {name} --height <lớn hơn>"
+        if length < 10.0 and eid:
+            sug += f"; hoặc nối cạnh ngắn: {SLASH['seam']} {name} join {eid}"
+        isl = [s_.get("island") for s_ in sides]
+        if not any(flags):
+            iss.add("error", "PAIR_UNLABELED", f"{pid} (cạnh {eid}, dài {length:.2f} mm) không có mã ID in ở phía nào.", sug,
+                    pair=pid, edge=eid, islands=isl)
+        else:
+            missing = [k for k, v in enumerate(flags) if not v]
+            same = len(isl) == 2 and isl[0] == isl[1]
+            iss.add("info" if same else "warning", "PAIR_HALF_LABELED",
+                    f"{pid} thiếu mã ID ở một phía ({'cùng mảnh' if same else 'giữa hai mảnh khác nhau'}).", None if same else sug,
+                    pair=pid, edge=eid, islands=isl, missing_side=missing[0])
+    for isl in unfold.get("islands", []):
+        if isl["id"] not in island_ok:
+            iss.add("error", "ISLAND_UNLABELED", f"Mảnh {isl['id']} không có mã ID in.", f"{SLASH['layout']} {name}", island=isl["id"])
 
 
 def cmd_qa(name: str) -> dict:
@@ -1124,6 +1180,9 @@ def cmd_qa(name: str) -> dict:
                             iss.add("error", "ISLAND_OVERLAP", f"Đảo {i1} và {i2} chồng nhau {ar:.4g} mm² trên trang {page}.",
                                     f"{SLASH['island']} {name} {i2} --move X Y", island=i1, other_island=i2, page=page, area_mm2=round(float(ar), 4))
 
+        # ---- printed labels (work/labels.json, written by the renderers)
+        _check_labels(paths, layout, unfold, name, iss)
+
     # ---- assemble
     order = {"error": 0, "warning": 1, "info": 2}
     all_issues = sorted(iss.items, key=lambda d: order[d["severity"]])
@@ -1173,6 +1232,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("show", help="read-only lookup of edges, pairs, islands")
     p.add_argument("name")
     p.add_argument("what", nargs="+", help="E012 | P003 | I2 | pairs | islands | folds")
+    p.add_argument("--all", action="store_true", help=f"no cap (default cap {SHOW_MAX_ITEMS} items)")
+    p.add_argument("--offset", type=int, default=0, help="skip the first N items (paging)")
+    p.add_argument("--limit", type=int, help=f"items per page (default {SHOW_MAX_ITEMS})")
     return ap
 
 
@@ -1199,7 +1261,9 @@ def _dispatch(argv: list[str]) -> dict:
     if a.cmd == "status":
         return cmd_status(a.name)
     if a.cmd == "show":
-        return cmd_show(a.name, a.what)
+        if a.offset < 0 or (a.limit is not None and a.limit < 1):
+            ap.error("--offset phải ≥ 0 và --limit phải ≥ 1")
+        return cmd_show(a.name, a.what, a.all, a.offset, a.limit)
     return cmd_qa(a.name)
 
 

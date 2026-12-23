@@ -30,9 +30,9 @@ MAX_UNFOLD_PX = 3600
 
 PAIR_SIZES = (3.2, 2.8, 2.5)      # em size in mm; digits are ~0.73 em high => >= 1.8 mm
 EDGE_SIZES = (2.4, 2.1)
-ISLAND_SIZES = (10.0, 8.0, 6.5, 5.0, 4.0, 3.2)
+ISLAND_SIZES = (10.0, 8.0, 6.5, 5.0, 4.0, 3.2, 2.6, 2.1, 1.65)
 LABEL_GAP = 0.6                   # mm between line and label box
-LABEL_PAD = 0.25                  # mm clearance around every box
+LABEL_PAD = 0.18                  # mm clearance around every box
 LINE_PAD = 0.12                   # extra clearance around drawn lines
 
 FLAT_HINT_DASH = [1.5, 1.5]
@@ -169,31 +169,84 @@ def _rot(rotation_deg: float):
 
 
 class _Scene:
-    """Collision bookkeeping for one sheet (or the unpacked canvas)."""
+    """Collision bookkeeping for one sheet (or the unpacked canvas).
+
+    Hard obstacles: cut/flap/ruler lines. Soft obstacles: fold lines (a label may cross one as a last resort).
+    """
 
     def __init__(self):
-        from shapely.geometry import Polygon  # noqa: F401
-        self.obstacle_geoms: list = []
-        self.obstacles = None
+        self.hard_geoms: list = []
+        self.soft_geoms: list = []
         self.placed: list = []
+        self.prep_hard = self.prep_all = None
+        self.res = 0.25            # raster cell, mm: proposes label spots, shapely verifies them
+        self.m_hard = self.m_soft = self.occ = None
+        self.masks: dict = {}
 
-    def add_line(self, a, b, width):
+    def _raster(self, geoms):
+        from PIL import Image, ImageDraw
+        img = Image.new("L", (self.nx, self.ny), 0)
+        d = ImageDraw.Draw(img)
+        for g in geoms:
+            for q in getattr(g, "geoms", [g]):
+                if q.geom_type == "Polygon":
+                    d.polygon([(x / self.res, y / self.res) for x, y in q.exterior.coords], fill=1)
+        return np.asarray(img, dtype=bool)
+
+    def init_raster(self, W, H):
+        self.nx, self.ny = int(W / self.res) + 3, int(H / self.res) + 3
+        self.m_hard = self._raster(self.hard_geoms)
+        self.m_soft = self._raster(self.soft_geoms)
+        self.occ = np.zeros((self.ny, self.nx), bool)
+
+    def region_mask(self, key, geom):
+        """Boolean raster of cells outside ``geom`` (cached by key)."""
+        if key not in self.masks:
+            from PIL import Image, ImageDraw
+            img = Image.new("L", (self.nx, self.ny), 0)
+            d = ImageDraw.Draw(img)
+            for q in getattr(geom, "geoms", [geom]):
+                if q.geom_type != "Polygon" or q.is_empty:
+                    continue
+                d.polygon([(x / self.res, y / self.res) for x, y in q.exterior.coords], fill=1)
+                for h in q.interiors:
+                    d.polygon([(x / self.res, y / self.res) for x, y in h.coords], fill=0)
+            self.masks[key] = ~np.asarray(img, dtype=bool)
+        return self.masks[key]
+
+    def add_line(self, a, b, width, soft=False):
         from shapely.geometry import LineString
-        self.obstacle_geoms.append(LineString([a, b]).buffer(width / 2 + LINE_PAD, cap_style=2))
+        g = LineString([a, b]).buffer(width / 2 + LINE_PAD, cap_style=2)
+        (self.soft_geoms if soft else self.hard_geoms).append(g)
 
     def seal(self):
         from shapely.ops import unary_union
         from shapely.prepared import prep
-        self.obstacles = unary_union(self.obstacle_geoms) if self.obstacle_geoms else None
-        self.prepared = prep(self.obstacles) if self.obstacles is not None else None
+        hard = unary_union(self.hard_geoms) if self.hard_geoms else None
+        both = unary_union(self.hard_geoms + self.soft_geoms) if (self.hard_geoms or self.soft_geoms) else None
+        self.prep_hard = prep(hard) if hard is not None else None
+        self.prep_all = prep(both) if both is not None else None
+        self.obstacles = both  # used to carve free space for island labels
+        self.obstacles_hard = hard
 
-    def add_box(self, poly):
+    def add_box(self, poly, paint=True):
         self.placed.append((poly.bounds, poly))
+        if self.occ is not None and paint:
+            from PIL import Image, ImageDraw
+            x0, y0, x1, y1 = poly.bounds
+            c0, r0 = max(0, int(x0 / self.res) - 1), max(0, int(y0 / self.res) - 1)
+            c1, r1 = min(self.nx, int(x1 / self.res) + 2), min(self.ny, int(y1 / self.res) + 2)
+            if c1 <= c0 or r1 <= r0:
+                return
+            img = Image.new("L", (c1 - c0, r1 - r0), 0)
+            ImageDraw.Draw(img).polygon([(x / self.res - c0, y / self.res - r0) for x, y in poly.exterior.coords], fill=1)
+            self.occ[r0:r1, c0:c1] |= np.asarray(img, dtype=bool)
 
-    def free(self, poly, region=None) -> bool:
+    def free(self, poly, region=None, soft=True) -> bool:
         if region is not None and not region.contains(poly):
             return False
-        if self.prepared is not None and self.prepared.intersects(poly):
+        pr = self.prep_all if soft else self.prep_hard
+        if pr is not None and pr.intersects(poly):
             return False
         x0, y0, x1, y1 = poly.bounds
         for (a0, b0, a1, b1), q in self.placed:
@@ -233,7 +286,7 @@ def _positions(L, half, fracs):
     return out
 
 
-def _place_beside_edge(scene, region, text, a, b, side, sizes, fracs, offsets=(LABEL_GAP, 1.8, 3.2)):
+def _place_beside_edge(scene, region, text, a, b, side, sizes, fracs, offsets=(LABEL_GAP, 1.8, 3.2), soft=True):
     """Try to put ``text`` beside segment a->b on the left (side=+1) or right (side=-1).
     Returns (x, y, size, rot, poly) or None."""
     a, b = np.asarray(a, float), np.asarray(b, float)
@@ -252,15 +305,126 @@ def _place_beside_edge(scene, region, text, a, b, side, sizes, fracs, offsets=(L
                 c = a + t * s + n * (off + h / 2 + LABEL_PAD)
                 ax_, ay_ = anchor_for_center(text, size, c[0], c[1], rot)
                 poly = _box_poly(text, size, ax_, ay_, rot)
-                if scene.free(poly, region):
+                if scene.free(poly, region, soft):
                     return ax_, ay_, size, rot, poly
     return None
 
 
+PAIR_SMALL = (2.2, 1.9, 1.65)     # 1.65 em => 1.2 mm cap height (digits are 0.74 em high)
+PAIR_FRACS = (0.5, 0.35, 0.65, 0.22, 0.78, 0.12, 0.88)
+LEADER_SIZES = (2.5, 2.2, 1.9, 1.65)
+
+
+def _place_leader(scene, text, a, b, region_all, soft, outside):
+    """Label in free space of the same island (faces or own flaps) joined to the edge by a short leader.
+
+    Candidate spots come from an occupancy raster (integral image); every candidate is verified with
+    shapely before it is accepted.
+    """
+    from shapely.geometry import LineString, Point
+    from shapely.ops import nearest_points
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    d = b - a
+    L = float(np.hypot(*d))
+    if L < 1e-9:
+        return None
+    t = d / L
+    n = np.array([-t[1], t[0]])
+    m = (a + b) / 2
+    start = m + n * 0.5
+    r = scene.res
+    R = int(30 / r)
+    cx, cy = int(m[0] / r), int(m[1] / r)
+    c0, c1 = max(0, cx - R), min(scene.nx, cx + R)
+    r0, r1 = max(0, cy - R), min(scene.ny, cy + R)
+    blocked = scene.m_hard | scene.occ | outside
+    if soft:
+        blocked = blocked | scene.m_soft
+    win = blocked[r0:r1, c0:c1]
+    integ = np.zeros((win.shape[0] + 1, win.shape[1] + 1), np.int32)
+    integ[1:, 1:] = win.cumsum(0).cumsum(1)
+    sx, sy = (start[0] / r - c0), (start[1] / r - r0)
+    for size in LEADER_SIZES:
+        x0, y0, x1, y1 = text_extents(text, size)
+        for rot in (0.0, 90.0):
+            wmm, hmm = (x1 - x0, y1 - y0) if rot == 0.0 else (y1 - y0, x1 - x0)
+            w = int(math.ceil((wmm + 2 * LABEL_PAD) / r)) + 1
+            h = int(math.ceil((hmm + 2 * LABEL_PAD) / r)) + 1
+            if w >= win.shape[1] or h >= win.shape[0]:
+                continue
+            cnt = integ[h:, w:] - integ[:-h, w:] - integ[h:, :-w] + integ[:-h, :-w]
+            ys, xs = np.nonzero(cnt == 0)
+            if not len(xs):
+                continue
+            ccx, ccy = xs + w / 2.0, ys + h / 2.0
+            dist = (ccx - sx) ** 2 + (ccy - sy) ** 2
+            order = np.argsort(dist)[:300]
+            bx0, by0 = xs[order].astype(float), ys[order].astype(float)
+            tx_ = np.minimum(np.maximum(sx, bx0), bx0 + w)
+            ty_ = np.minimum(np.maximum(sy, by0), by0 + h)
+            frac = np.linspace(0.0, 1.0, 121)[None, :]
+            fx = np.clip((sx + (tx_ - sx)[:, None] * frac).astype(int), 0, win.shape[1] - 1)
+            fy = np.clip((sy + (ty_ - sy)[:, None] * frac).astype(int), 0, win.shape[0] - 1)
+            plen = np.hypot(tx_ - sx, ty_ - sy)[:, None] * frac
+            inside = (fx >= bx0[:, None]) & (fx < (bx0 + w)[:, None]) & (fy >= by0[:, None]) & (fy < (by0 + h)[:, None])
+            clear = ~(win[fy, fx] & (plen >= 2) & ~inside).any(1)
+            for j in np.nonzero(clear)[0][:60]:
+                k = order[j]
+                cmm = ((ccx[k] + c0) * r, (ccy[k] + r0) * r)
+                ax_, ay_ = anchor_for_center(text, size, cmm[0], cmm[1], rot)
+                poly = _box_poly(text, size, ax_, ay_, rot)
+                if not scene.free(poly, region_all, soft):
+                    continue
+                q = nearest_points(poly, Point(start[0], start[1]))[0]
+                ld = LineString([(start[0], start[1]), (q.x, q.y)])
+                if ld.length < 0.6 or not region_all.contains(ld):
+                    continue
+                pr = scene.prep_all if soft else scene.prep_hard
+                if pr is not None and pr.intersects(ld.buffer(0.1)):
+                    continue
+                return ax_, ay_, size, rot, poly, LineString([(m[0], m[1]), (q.x, q.y)])
+    return None
+
+
+def _place_pair_label(scene, text, a, b, region, flap_region, region_all_fn, crowded=False):
+    """Preference: face, flap, smaller text, leader, then crossing a fold line. Never off the island."""
+    short = crowded or math.hypot(b[0] - a[0], b[1] - a[1]) < 6.0     # short edges sit in crowded places: stay small
+    for sizes in ((PAIR_SMALL,) if short else (PAIR_SIZES, PAIR_SMALL)):
+        r = _place_beside_edge(scene, region, text, a, b, +1, sizes, PAIR_FRACS)
+        if r:
+            return (*r, "face", None)
+        if flap_region is not None:
+            r = _place_beside_edge(scene, flap_region, text, a, b, -1, sizes, PAIR_FRACS, offsets=(0.5, 1.0, 1.6, 2.2))
+            if r:
+                return (*r, "flap", None)
+    ra, outside = region_all_fn()
+    for soft in (True, False):
+        r = _place_leader(scene, text, a, b, ra, soft, outside)
+        if r:
+            return (*r[:5], "leader", r[5])
+    r = _place_beside_edge(scene, region, text, a, b, +1, PAIR_SMALL, PAIR_FRACS, soft=False)
+    if r:
+        return (*r, "face-fold", None)
+    if flap_region is not None:
+        r = _place_beside_edge(scene, flap_region, text, a, b, -1, PAIR_SMALL, PAIR_FRACS, offsets=(0.5, 1.0, 1.6, 2.2), soft=False)
+        if r:
+            return (*r, "flap-fold", None)
+    return None
+
+
 def _place_island_label(scene, region, text):
+    for soft in (True, False):
+        res = _place_island_label_in(scene, region, text, soft)
+        if res:
+            return res
+    return None
+
+
+def _place_island_label_in(scene, region, text, soft):
     from shapely.geometry import Point
     from shapely.ops import polylabel
-    free = region.difference(scene.obstacles) if scene.obstacles is not None else region
+    obst = scene.obstacles if soft else scene.obstacles_hard
+    free = region.difference(obst) if obst is not None else region
     pieces = [g for g in getattr(free, "geoms", [free]) if g.geom_type == "Polygon" and g.area > 1.0]
     scored = []
     for g in pieces:
@@ -283,7 +447,7 @@ def _place_island_label(scene, region, text):
                 for cx, cy in cands:
                     ax_, ay_ = anchor_for_center(text, size, cx, cy, rot)
                     poly = _box_poly(text, size, ax_, ay_, rot)
-                    if scene.free(poly, g):
+                    if scene.free(poly, g, soft):
                         return ax_, ay_, size, rot, poly
     return None
 
@@ -398,7 +562,7 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
             if i == flap["side"] and not flap.get("hidden"):
                 q = [at(isl, c) for c in flap["polygon"]]
                 fills.append({"type": "polygon", "role": "flap", "points": [list(c) for c in q],
-                              "island": isl, "pair": p["id"], "edge": p["edge"]})
+                              "island": isl, "pair": p["id"], "edge": p["edge"], "side": i})
                 if p["fold"] in ("mountain", "valley"):
                     lines.append(_line_prim(p["fold"], q[0], q[1], island=isl, edge=p["edge"], pair=p["id"]))
                 else:
@@ -414,8 +578,9 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
     scene = _Scene()
     furniture = furniture or []
     for ln in lines + [f for f in furniture if f["type"] == "line"]:
-        scene.add_line(ln["a"], ln["b"], ln["width_mm"])
+        scene.add_line(ln["a"], ln["b"], ln["width_mm"], soft=ln["role"] in ("mountain", "valley"))
     scene.seal()
+    scene.init_raster(W, H)
     for f in furniture:
         if f["type"] == "text":
             scene.add_box(Polygon(f["box"]).buffer(LABEL_PAD, join_style=2))
@@ -442,21 +607,52 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
         scene.add_box(poly)
         texts.append(_text_prim("label_island", isl, size, x, y, rot, island=isl))
 
+    flap_polys = {(f["pair"], f["side"]): Polygon(f["points"]).buffer(0.002, join_style=2)
+                  for f in fills if "side" in f}
+    own_flaps: dict[str, list] = {}
+    for f in fills:
+        own_flaps.setdefault(f["island"], []).append(Polygon(f["points"]))
+    all_regions: dict = {}
+
+    def region_all(isl):
+        if isl not in all_regions:
+            geom = unary_union([regions[isl]] + own_flaps.get(isl, [])).buffer(0.002, join_style=2)
+            all_regions[isl] = (prep(geom), scene.region_mask(isl, geom))
+        return all_regions[isl]
+
+    todo = []
     for p in unfold["pairs"]:
-        for s in p["sides"]:
-            isl = s["island"]
-            if isl not in xf:
+        for i, sd in enumerate(p["sides"]):
+            if sd["island"] in xf:
+                a, b = at(sd["island"], sd["a"]), at(sd["island"], sd["b"])
+                todo.append((math.hypot(b[0] - a[0], b[1] - a[1]), p, i, sd["island"], a, b))
+    # big labels everywhere would not fit on a crowded sheet: demand = every side at ~11 mm2
+    area = sum(regions[k].area for k in xf) + sum(Polygon(f["points"]).area for f in fills)
+    crowded = len(todo) * 11.0 > 0.3 * max(area, 1.0)
+    todo.sort(key=lambda r: (r[0], r[1]["id"], r[2]))   # short edges first: they have the fewest options
+    labelled: set = set()
+    for pass_no in (0, 1):    # pass 0: one side per pair; pass 1: the remaining sides
+        for _, p, i, isl, a, b in todo:
+            if (p["id"], i) in labelled or (pass_no == 0 and p["id"] in {k[0] for k in labelled}):
                 continue
-            a, b = at(isl, s["a"]), at(isl, s["b"])
-            res = _place_beside_edge(scene, prepared_regions[isl], p["id"], a, b, +1, PAIR_SIZES,
-                                     (0.5, 0.35, 0.65, 0.22, 0.78, 0.12, 0.88))
+            res = _place_pair_label(scene, p["id"], a, b, prepared_regions[isl],
+                                    prep(flap_polys[(p["id"], i)]) if (p["id"], i) in flap_polys else None,
+                                    lambda isl=isl: region_all(isl), crowded)
             if res is None:
-                warnings.append(warn("LABEL_OMITTED", f"Không đủ chỗ cho nhãn cặp mép {p['id']} trên mảnh {isl}.",
-                                     pair=p["id"], island=isl, edge=p["edge"], page=page))
+                if pass_no == 1:
+                    warnings.append(warn("LABEL_OMITTED", f"Không đủ chỗ cho nhãn cặp mép {p['id']} trên mảnh {isl}.",
+                                         pair=p["id"], island=isl, edge=p["edge"], side=i, page=page))
                 continue
-            x, y, size, rot, poly = res
+            labelled.add((p["id"], i))
+            x, y, size, rot, poly, method, leader = res
             scene.add_box(poly)
-            texts.append(_text_prim("label_pair", p["id"], size, x, y, rot, island=isl, pair=p["id"], edge=p["edge"]))
+            t = _text_prim("label_pair", p["id"], size, x, y, rot, island=isl, pair=p["id"], edge=p["edge"], side=i)
+            t["method"] = method
+            texts.append(t)
+            if leader is not None:
+                scene.add_box(leader.buffer(0.1), paint=False)
+                texts.append(_line_prim("leader", leader.coords[0], leader.coords[1], "flap", island=isl,
+                                        pair=p["id"], edge=p["edge"], side=i))
 
     if edge_labels:
         for e in unfold["edges"]:
@@ -631,6 +827,28 @@ def _fresh_layout(paths, unfold) -> tuple[dict | None, str | None]:
     return layout, None
 
 
+def label_report(unfold: dict, layout: dict, page: int, prims: list[dict]) -> dict:
+    """{"pairs": {id: {sides, on_page, methods}}, "islands": {id: bool}} for the print variant of one page."""
+    on_page = {pl["island"] for pl in layout["placements"] if pl["page"] == page}
+    got = {(t["pair"], t["side"]): t.get("method") for t in prims if t["type"] == "text" and t["role"] == "label_pair"}
+    pairs = {}
+    for q in unfold["pairs"]:
+        flags = [sd["island"] in on_page for sd in q["sides"]]
+        if not any(flags):
+            continue
+        methods = [got.get((q["id"], i)) if flags[i] else None for i in range(len(q["sides"]))]
+        pairs[q["id"]] = {"sides": [m is not None for m in methods], "on_page": flags, "methods": methods}
+    done = {t["island"] for t in prims if t["type"] == "text" and t["role"] == "label_island"}
+    return {"pairs": pairs, "islands": {i: i in done for i in sorted(on_page)}}
+
+
+def write_labels(paths, layout: dict, per_page: dict) -> str:
+    common.write_json(paths.labels, {
+        "version": 1, "layout_hash": common.file_hash(paths.layout),
+        "pages": {str(k): per_page[k] for k in sorted(per_page)}})
+    return paths.rel(paths.labels)
+
+
 def _code_key() -> str:
     import hashlib
     import matplotlib
@@ -646,7 +864,7 @@ def _content_key(code: str, *parts) -> str:
 
 
 def _cached(path: Path, key: str):
-    """Warnings stored in a PNG drawn from identical inputs by identical code, else None."""
+    """(warnings, labels) stored in a PNG drawn from identical inputs by identical code, else None."""
     import json
     if not path.is_file():
         return None
@@ -654,15 +872,16 @@ def _cached(path: Path, key: str):
         from PIL import Image
         with Image.open(path) as im:
             if im.info.get("unfold-key") == key:
-                return json.loads(im.info.get("unfold-warnings", "[]"))
+                return json.loads(im.info.get("unfold-warnings", "[]")), json.loads(im.info.get("unfold-labels", "null"))
     except Exception:  # noqa: BLE001
         return None
     return None
 
 
-def _meta(key: str, warnings: list[dict]) -> dict:
+def _meta(key: str, warnings: list[dict], labels=None) -> dict:
     import json
-    return {"unfold-key": key, "unfold-warnings": json.dumps(warnings, ensure_ascii=False)}
+    return {"unfold-key": key, "unfold-warnings": json.dumps(warnings, ensure_ascii=False),
+            "unfold-labels": json.dumps(labels)}
 
 
 def run(name: str, which: str = "auto") -> dict:
@@ -685,10 +904,12 @@ def run(name: str, which: str = "auto") -> dict:
             pls, W, H = unpacked_layout(unfold)
             dpi = min(PREVIEW_DPI, MAX_UNFOLD_PX * 25.4 / max(W, H))
             key = _content_key(code, "unfold", unfold)
-            w = _cached(paths.unfold_preview, key)
-            if w is None:
+            hit = _cached(paths.unfold_preview, key)
+            if hit is None:
                 prims, w = _build(unfold, pls, W=W, H=H, furniture=None, edge_labels=True)
                 draw_png(prims, paths.unfold_preview, W, H, dpi=dpi, paper=False, grid=True, meta=_meta(key, w))
+            else:
+                w = hit[0]
             nx, ny = max(1, round(W * dpi / 25.4)), max(1, round(H * dpi / 25.4))
             warnings += w
             files.append(paths.rel(paths.unfold_preview))
@@ -707,6 +928,7 @@ def run(name: str, which: str = "auto") -> dict:
             W, H = float(layout["paper"]["width_mm"]), float(layout["paper"]["height_mm"])
             n_pages = len(layout["pages"])
             summary["pages"] = n_pages
+            per_page: dict = {}
             for pg in layout["pages"]:
                 n = pg["number"]
                 on_page = {pl["island"] for pl in layout["placements"] if pl["page"] == n}
@@ -716,11 +938,15 @@ def run(name: str, which: str = "auto") -> dict:
                     [i for i in unfold["islands"] if i["id"] in on_page],
                     [e for e in unfold["edges"] if any(sd["island"] in on_page for sd in e["sides"])],
                     [q for q in unfold["pairs"] if any(sd["island"] in on_page for sd in q["sides"])])
-                w = _cached(paths.page_png(n), key)
-                if w is None:
+                hit = _cached(paths.page_png(n), key)
+                if hit is None or hit[1] is None:
                     prims, w = build_page(unfold, layout, n, name)
+                    rep = label_report(unfold, layout, n, prims)
                     draw_png(prims, paths.page_png(n), W, H, margin=float(layout.get("margin_mm", 10.0)),
-                             meta=_meta(key, w))
+                             meta=_meta(key, w, rep))
+                else:
+                    w, rep = hit
+                per_page[n] = rep
                 warnings += w
                 files.append(paths.rel(paths.page_png(n)))
             for old in paths.work.glob("page_*.png"):
@@ -730,6 +956,9 @@ def run(name: str, which: str = "auto") -> dict:
                     continue
                 if k > n_pages:
                     old.unlink()
+            files.append(write_labels(paths, layout, per_page))
+            summary["pair_sides_unlabeled"] = sum(1 for r in per_page.values() for q in r["pairs"].values()
+                                                  for ok, on in zip(q["sides"], q["on_page"]) if on and not ok)
     if not files:
         raise UnfoldError("NOTHING_TO_RENDER", "Không có gì để vẽ: chạy /unfold và /pack trước.", {})
     summary["labels_omitted"] = sum(1 for w in warnings if w["code"] == "LABEL_OMITTED")

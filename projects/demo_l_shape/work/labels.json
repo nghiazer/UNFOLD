@@ -1,0 +1,377 @@
+{
+  "version": 1,
+  "layout_hash": "bf75e5ae69c056872c2cb7f572784f123a4839ff9be8736adc77c8b7ecb7752f",
+  "pages": {
+    "1": {
+      "pairs": {
+        "P005": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P006": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P007": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P008": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P009": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P010": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P011": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P012": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P013": {
+          "sides": [
+            true,
+            true
+          ],
+          "on_page": [
+            true,
+            true
+          ],
+          "methods": [
+            "face",
+            "face"
+          ]
+        }
+      },
+      "islands": {
+        "I2": true
+      }
+    },
+    "2": {
+      "pairs": {
+        "P001": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P002": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P003": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P004": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P005": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P006": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P007": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P008": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P010": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P012": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        }
+      },
+      "islands": {
+        "I1": true
+      }
+    },
+    "3": {
+      "pairs": {
+        "P001": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P002": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P003": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P004": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P009": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P011": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        }
+      },
+      "islands": {
+        "I3": true
+      }
+    }
+  }
+}

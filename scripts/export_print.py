@@ -86,7 +86,7 @@ def _svg_page_group(prims: list[dict], page: int, H: float, y_offset: float) -> 
             ET.SubElement(gf, "polygon", {
                 "points": " ".join(f"{_num(x)},{sy(y)}" for x, y in p["points"]),
                 "fill": rp.PRINT_FLAP_FILL, "stroke": "none"})
-    for role in ("flap", "valley", "mountain", "cut"):
+    for role in ("flap", "valley", "mountain", "cut", "leader"):
         items = [p for p in prims if p["type"] == "line" and p["role"] == role]
         if items:
             gr = ET.SubElement(g, "g", {"class": role})
@@ -166,7 +166,7 @@ def _pdf(path: Path, pages: list[tuple[int, list[dict]]], W: float, H: float, ti
                     path_.lineTo(x * PT, y * PT)
                 path_.close()
                 c.drawPath(path_, stroke=0, fill=1)
-        for role in ("flap", "valley", "mountain", "cut", "ruler", "legend"):
+        for role in ("flap", "valley", "mountain", "cut", "leader", "ruler", "legend"):
             for p in prims:
                 if p["type"] == "line" and p["role"] == role:
                     stroke(p)
@@ -208,10 +208,12 @@ def run(name: str) -> dict:
         raise UnfoldError("NOTHING_TO_EXPORT", "layout.json không có trang nào.", {})
     warnings: list[dict] = []
     pages: list[tuple[int, list[dict]]] = []
+    report: dict = {}
     for n in numbers:
         prims, w = rp.build_page(unfold, layout, n, name, edge_labels=False)
         prims = [p for p in prims if p["role"] != "label_edge"]
         pages.append((n, prims))
+        report[n] = rp.label_report(unfold, layout, n, prims)
         warnings += w
 
     out = paths.output
@@ -245,7 +247,10 @@ def run(name: str) -> dict:
         raise
     files.append(paths.rel(paths.pdf))
 
-    summary = {"pages": len(pages), "paper": layout["paper"]["name"], "size_mm": [W, H],
+    files.append(rp.write_labels(paths, layout, report))
+    unlabeled = [(pid, i) for r in report.values() for pid, q in r["pairs"].items()
+                 for i, (ok, on) in enumerate(zip(q["sides"], q["on_page"])) if on and not ok]
+    summary = {"pair_sides_unlabeled": len(unlabeled), "pages": len(pages), "paper": layout["paper"]["name"], "size_mm": [W, H],
                "labels_omitted": sum(1 for w in warnings if w["code"] == "LABEL_OMITTED")}
     return {"project": name, "summary": summary, "warnings": warnings, "files": sorted(files)}
 

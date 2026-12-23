@@ -35,7 +35,12 @@ CASES = {
     # thin slab whose big faces sit just below / at / above what one A4 page holds
     "slab_49": 4.9, "slab_50": 5.0, "slab_51": 5.1,
     "ring": 35.0,
+    # sliver faces at the poles: "uvsphere" at a height where its shortest edge is
+    # 5 mm (computed below, realistic paper size), "uvsphere40" with ~2 mm pole edges
+    "uvsphere": None,
+    "uvsphere40": 40.0,
 }
+MIN_SEAM_MM = 5.0
 
 
 # Slow meshes: driven through the CLI in the background while the light tests run.
@@ -65,7 +70,18 @@ def source_mesh(case: str):
         return np.array(m.vertices), np.array(m.faces)
     if case.startswith("ring"):
         return ring()
+    if case.startswith("uvsphere"):
+        m = trimesh.creation.uv_sphere(radius=1.0, count=[8, 12])
+        return np.array(m.vertices), np.array(m.faces)
     return sample_meshes.FIXTURES["house" if case == "house_big" else case]()
+
+
+def height_for_min_edge(case: str, min_mm: float = MIN_SEAM_MM) -> float:
+    """Height (z extent in mm) at which the shortest mesh edge, hence every seam, is min_mm."""
+    V, F = source_mesh(case)
+    E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    shortest = float(np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1).min())
+    return float(np.ceil(min_mm * np.ptp(V[:, 2]) / shortest * 10) / 10)
 
 
 def ring():
@@ -283,3 +299,6 @@ def cli(projects_root, tmp_path_factory):
         return proc.returncode, data
 
     return call
+
+
+CASES["uvsphere"] = height_for_min_edge("uvsphere")

@@ -113,6 +113,7 @@ class ProjectPaths:
     unfold: Path
     unfold_preview: Path
     layout: Path
+    labels: Path
     pdf: Path
     svg: Path
     guide: Path
@@ -152,6 +153,7 @@ def _build_paths(name: str, root: Path) -> ProjectPaths:
         unfold=work / "unfold.json",
         unfold_preview=work / "unfold_preview.png",
         layout=work / "layout.json",
+        labels=work / "labels.json",
         pdf=output / "pattern.pdf",
         svg=output / "pattern.svg",
         guide=output / "assembly_guide.md",
