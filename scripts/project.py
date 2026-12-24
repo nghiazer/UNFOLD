@@ -625,6 +625,16 @@ def cmd_status(name: str) -> dict:
         next_step = f"{SLASH['qa']} {n}"
     else:
         next_step = None  # everything fresh and exported
+    qa_errors: dict[str, int] = {}
+    if next_step is None:
+        # Fresh files are not enough: a pattern that fails qa (e.g. PAIR_UNLABELED) is not ready.
+        qa_sum = cmd_qa(name)["summary"]
+        if not qa_sum["pass"]:
+            qa_errors = {i["code"]: 0 for i in qa_sum["issues"] if i["severity"] == "error"}
+            for i in qa_sum["issues"]:
+                if i["severity"] == "error":
+                    qa_errors[i["code"]] += 1
+            next_step = f"{SLASH['qa']} {n}"
     ready = next_step is None
 
     ov = state["overrides"]
@@ -647,6 +657,9 @@ def cmd_status(name: str) -> dict:
     charts = (unfold.get("stats") or {}).get("charts") if unfold else None
     if charts:
         summary["charts"] = {k: charts.get(k) for k in ("source", "merged", "released_seams")}
+    if qa_errors:
+        summary["qa_errors"] = qa_errors
+        summary["message"] = "Đã xuất nhưng QA còn lỗi; chưa nên in. Chạy /qa để xem lệnh sửa."
     if ready:
         summary["message"] = "Bản mẫu đã sẵn sàng để in (in ở 100%, đo thước 50 mm sau khi in)."
     files = [paths.rel(getattr(paths, k)) for k, v in have.items() if v]

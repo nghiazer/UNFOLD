@@ -1571,7 +1571,11 @@ def _cached(path: Path, key: str):
     try:
         from PIL import Image
         with Image.open(path) as im:
-            if im.info.get("unfold-key") == key:
+            hit = im.info.get("unfold-key") == key
+        if hit:
+            # Reused as is: mark it current, or status would call it older than layout.json.
+            path.touch()
+            with Image.open(path) as im:
                 return json.loads(im.info.get("unfold-warnings", "[]")), json.loads(im.info.get("unfold-labels", "null"))
     except Exception:  # noqa: BLE001
         return None
