@@ -8,7 +8,7 @@ This guide takes you from downloading the repo to your first PDF pattern.
 |---|---|---|
 | Python 3.10 or later | yes | The protective hook only needs the system `python3` (3.9 also works) |
 | [Claude Code](https://claude.com/claude-code) | yes, if you want to drive it with slash commands | The CLI, desktop app or VS Code/JetBrains extension all work |
-| Blender | no | Only used by `/prep <name> --decimate N` (automatic face reduction) |
+| Blender | no | Optional alternative for face reduction (`--decimator blender`); the built-in one needs nothing extra |
 | A printer and 160-250 gsm paper | to build the model | See "Printing and assembly" below |
 
 Python libraries (`requirements.txt`): trimesh, numpy, scipy, shapely, networkx, reportlab, matplotlib, pillow, pytest, pypdf.
@@ -56,7 +56,7 @@ When opened in the repo folder, Claude Code automatically reads:
 - `.claude/settings.json`: allows the scripts in `scripts/` to run without prompting, forbids editing `projects/*/input/`, enables the `guard_input.py` hook;
 - `.claude/commands/`, `.claude/agents/`, `.claude/skills/`: UNFOLD's slash commands, agents and skills.
 
-Type `/` to see the commands `/new-model`, `/prep`, `/unfold`, `/pack`, `/qa`, `/export-pattern`, `/model-status`, `/edit-seam`, `/edit-flap`, `/edit-layout`.
+Type `/` to see the commands `/new-model`, `/prep`, `/unfold`, `/pack`, `/qa`, `/export-pattern`, `/model-status`, `/edit-seam`, `/edit-flap`, `/edit-layout`, `/edit-artwork`.
 
 ## 4. Look at the included example
 
@@ -125,6 +125,8 @@ Or just say it: "join edge P001", "the flap of P003 covers a face, flip it to th
 
 The default is A4 with a 10 mm margin. Use `--paper Letter` or `--margin 8` if needed. Look at `work/page_01.png`… To move one piece: `/edit-layout nha I3 --page 2`.
 
+If your model has a texture (the sample house does not), `/edit-artwork <name> on` prints it on the pieces.
+
 ### Step 6: check
 
 ```
@@ -170,7 +172,8 @@ The result is in `projects/nha/output/`:
 ## 7. Using your own model
 
 - Formats: `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off`.
-- Low-poly models give the best results. A model with many curved faces produces a great many small pieces; when `/prep` reports `needs_decimation`, reduce the faces with `/prep <name> --decimate N` (needs Blender; add `--blender PATH` if Blender is not on your PATH) or reduce them in your 3D software and create a new project.
+- Low-poly models give the best results. A model with many curved faces produces a great many small pieces; when `/prep` reports `needs_decimation`, reduce the faces with `/prep <name> --decimate N` (built in; it keeps UVs and materials) or reduce them in your 3D software and create a new project.
+- To print the texture, use a model with UVs and its image files, then `/edit-artwork <name> on`. Print in colour.
 - An open mesh can still be unfolded: boundary edges have no glue flaps.
 - Up axis: glTF/GLB is treated as Y-up and rotated; OBJ/STL is treated as Z-up. If that is wrong, use `--up y` or `--up z` with `/prep`.
 

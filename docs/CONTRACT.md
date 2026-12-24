@@ -80,6 +80,7 @@ Name: `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
 - `height_mm` is the model's extent along +Z: `scale = height_mm / size[2]`. A flat model (zero z-extent) → error `FLAT_MODEL`.
 - CLI flags such as `--height` are persisted into `settings`.
 - `settings.seam_source`: `auto` | `uv` | `material`, written only once `unfold.py --seams` has been given; a missing key means `auto`. See section 6a.
+- `settings.artwork`: `none` | `texture`, `settings.artwork_dpi` (int, 72–600, default 300) and `settings.artwork_bleed_mm` (0–2, default 1.0): written only once `project.py artwork` has been used; missing keys mean `none`, 300 and 1.0. They are not in `DEFAULT_SETTINGS`. See section 8a.
 - **A command that fails must leave `state.json` byte-identical.** Save state only after success.
 
 ## 5. `mesh_report.json`
@@ -104,11 +105,23 @@ Levels by non-coplanar face groups (connected triangles within 0.5°): ≤40 eas
 `mesh_prep` runs only when called; nothing re-runs it automatically. `project.py status` reports `normalized.obj` older than the input as stale.
 
 `uv_source.json` (written only if the input has UVs; indices refer to `normalized.obj`):
-`{"version": 1, "mesh_hash": "…", "source_file": "input/model.glb", "materials": [{"name": "…", "image": "path relative to the project or null", "base_color": [r,g,b,a] or null}], "faces": [{"face": 0, "material": 0, "uv": [[u,v],[u,v],[u,v]]}]}`. `uv` follows the vertex order of the normalized face; a face without UVs is left out. After `--decimate`, UVs are dropped with warning `UV_DROPPED`.
+`{"version": 1, "mesh_hash": "…", "source_file": "input/model.glb", "materials": [{"name": "…", "image": "path relative to the project or null", "base_color": [r,g,b,a] or null}], "faces": [{"face": 0, "material": 0, "uv": [[u,v],[u,v],[u,v]]}]}`. `uv` follows the vertex order of the normalized face; a face without UVs is left out. For glTF/GLB sources each material also has `alpha_mode` (`OPAQUE`|`MASK`|`BLEND`, default `OPAQUE`) and `alpha_cutoff` (default 0.5); `base_color` keeps the file's linear values; and `uv` is what the base colour texture really uses: the UV set named by its `texCoord` with `KHR_texture_transform` (offset, rotation, scale, its own `texCoord`) applied. If that UV set is missing, the faces have no UVs and prep warns `UV_SET_MISSING` (details `material`, `texcoord`). The built-in decimator keeps UVs and materials; decimating with Blender or with `--drop-uv` drops them with warning `UV_DROPPED`.
 
-Details: `volume` is null when not watertight. `up_axis` is the source axis (GLB: `"y"`), `normalized_up` is always `"z"`. `fixes.t_junctions_split` and `complexity.coplanar_groups` are also written. `decimation` is null or `{target, faces_before, faces_after, applied, blender, blender_version}`. Flags are not persisted: re-running prep with other flags changes the mesh hash. Errors: `MESH_EMPTY`, `MESH_UNREADABLE`, `UNSUPPORTED_FORMAT`, `INPUT_NOT_FOUND`, `BLENDER_NOT_FOUND`, `BLENDER_FAILED`, `BAD_UP`, `BAD_EPSILON`, `BAD_DECIMATE`. Warnings: `OPEN_MESH`, `ORIENTATION_GUESSED`, `NON_MANIFOLD`, `T_JUNCTION`, `UV_DROPPED`, `UP_AXIS_SUSPECT` (after normalization Y is the longest axis and ≥ 1.15× Z, so the model probably lies down; details `size`, `suggested_flag` = `--up y` for a Z-up-assumed source or `--up z` for a source taken as Y-up (glTF or `--up y`), `up_explicit`; the message names the exact `/prep <ten> <flag>`; also fires, with the same text, when the user chose the axis explicitly; never rotates automatically).
+Details: `volume` is null when not watertight. `up_axis` is the source axis (GLB: `"y"`), `normalized_up` is always `"z"`. `fixes.t_junctions_split` and `complexity.coplanar_groups` are also written. `decimation` is null or `{method: "builtin"|"blender", target, faces_before, faces_after, applied, released_uv_faces, blender, blender_version}` (`blender*` null for `builtin`). Flags are not persisted: re-running prep with other flags changes the mesh hash. Errors: `MESH_EMPTY`, `MESH_UNREADABLE`, `UNSUPPORTED_FORMAT`, `INPUT_NOT_FOUND`, `BLENDER_NOT_FOUND`, `BLENDER_FAILED`, `BAD_UP`, `BAD_EPSILON`, `BAD_DECIMATE` (also an invalid decimator choice passed to `run`). Warnings: `OPEN_MESH`, `ORIENTATION_GUESSED`, `NON_MANIFOLD`, `T_JUNCTION`, `UV_DROPPED`, `DECIMATE_SKIPPED`, `DECIMATE_LIMITED`, `UV_RELEASED`, `UV_SET_MISSING`, `UP_AXIS_SUSPECT` (after normalization Y is the longest axis and ≥ 1.15× Z, so the model probably lies down; details `size`, `suggested_flag` = `--up y` for a Z-up-assumed source or `--up z` for a source taken as Y-up (glTF or `--up y`), `up_explicit`; the message names the exact `/prep <ten> <flag>`; also fires, with the same text, when the user chose the axis explicitly; never rotates automatically).
 
-CLI: `mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y]` (default: glTF is Y-up, everything else Z-up; `--up z` on a glTF skips the Y→Z rotation). Full form: `[--decimate N] [--blender PATH]`. Epsilon is relative to the bbox diagonal. `--decimate` without Blender → error `BLENDER_NOT_FOUND`; never needed otherwise.
+CLI: `mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y]` (default: glTF is Y-up, everything else Z-up; `--up z` on a glTF skips the Y→Z rotation). Full form: `[--decimate N] [--decimator builtin|blender] [--blender PATH] [--drop-uv]`. Epsilon is relative to the bbox diagonal. `--decimator` defaults to `builtin`; `--blender PATH` alone implies `blender`; `--blender` with `--decimator builtin` is bad usage. `BLENDER_NOT_FOUND` / `BLENDER_FAILED` occur only with the `blender` decimator.
+
+### 5a. Built-in decimation (`scripts/decimate.py`)
+
+Pure numpy/scipy, no external program: `decimate(V, F, UV, MAT, target, flat_materials=()) -> (V2, F2, UV2, MAT2, info)`, called by `mesh_prep` on the cleaned mesh. The result is cleaned again, except that the face winding of the first cleaning is kept (guessing the outside of open patches a second time could turn them inside out).
+- Quadric-error edge collapse. Deterministic: ties are broken by vertex indices; a rerun is byte-identical.
+- Topology is preserved: a collapse that would create a non-manifold edge, a duplicate or degenerate face, or flip a face normal is refused. A closed body stays closed and keeps its Euler number; a body never disappears. Existing non-manifold edges are tolerated and never multiplied.
+- Open borders, material boundaries and UV seams are held in place by constraint quadrics: they may lose vertices along their own line but do not drift. `MAT` of a surviving face never changes.
+- UVs are per face corner. A collapse never mixes UVs across a seam: corners on each side of a seam get their UV from their own side, so the texture lands in the same place on the surface as before, up to the geometric error.
+- Vertices where such lines cross or end are never removed, so a model with many tiny UV charts can stop early.
+- **Flat materials**: only if the target is not reached, a second pass ignores the UV seams inside materials that have no image (`flat_materials`; a face without a material counts as one). Their colour is flat, so nothing visible is lost. Material boundaries still hold. In that pass every face of those materials gets UV (0, 0) at all corners, so it keeps its `uv_source.json` entry (and `base_color`) and creates no false UV seam. `info` and `decimation.released_uv_faces` count them (0 when the pass did not run or its result was not kept: it restarts from the original mesh and is kept only if it gives fewer faces). When faces are released, warning `UV_RELEASED` (details `faces`, `materials`: names) says so, and names any image file that was referenced but not found, since restoring that file would keep the UVs.
+- `--drop-uv` (only with `--decimate` and the built-in decimator, otherwise bad usage) discards UVs and materials first, as Blender does, with warning `UV_DROPPED`. Never applied automatically.
+- `target` is a face count. The result is ≤ `target` whenever the rules above allow it; otherwise it stops early with warning `DECIMATE_LIMITED` (details `target`, `faces`), which suggests `--drop-uv` when a trial run without UVs and materials gives fewer faces.
 
 ## 6. `unfold.json`
 
@@ -191,7 +204,7 @@ Hand-made papercraft is cut along the artist's UV charts and material boundaries
 - Every cut edge that is a source seam (kept or released) has `cut_reason` `uv_seam` or `material` (unless `force_cut` / `non_manifold`). A source seam whose two sides coincide on paper is a fold like any other.
 - `unfold.json` (non-auto only): `settings.seam_source`; `stats.charts = {"source": charts found, "merged": charts after merging, "released_seams": n, "small_faces": 3, "small_area_mm2": 150.0}`; `stats.source_cuts` = cut edges with reason `uv_seam`/`material`. Stdout summary: `seam_source` always; `charts` {source, merged, released_seams} and `source_cuts` when not auto.
 - Overrides work as in `auto` and stay local: `force_cut` cuts, `force_join` may join across a kept source seam, `auto` restores. Rebuilding an edited group never joins a kept source seam on its own. The cache key includes `seam_source` and the kept seams.
-- No usable `uv_source.json` (missing, e.g. no UVs in the input or dropped by `--decimate` with `UV_DROPPED`; corrupt; or its `mesh_hash` differs from `normalized.obj`) with `uv` or `material` → error `NO_UV` (details `seam_source`, `reason`: `missing|stale|invalid`); `state.json` untouched. UV data but no source seam at all (e.g. `material` on a one-material model) → warning `NO_SOURCE_SEAMS`; the result equals `auto` apart from the new keys.
+- No usable `uv_source.json` (missing, e.g. no UVs in the input or dropped by Blender decimation or `--drop-uv` with `UV_DROPPED`; corrupt; or its `mesh_hash` differs from `normalized.obj`) with `uv` or `material` → error `NO_UV` (details `seam_source`, `reason`: `missing|stale|invalid`); `state.json` untouched. UV data but no source seam at all (e.g. `material` on a one-material model) → warning `NO_SOURCE_SEAMS`; the result equals `auto` apart from the new keys.
 
 ## 7. `layout.json`
 
@@ -230,7 +243,20 @@ Hand-made papercraft is cut along the artist's UV charts and material boundaries
 - Dashes are real dash patterns (`stroke-dasharray`, PDF `d` operator), never separate short segments.
 - PDF: reportlab, MediaBox = sheet size in points, ruler line exactly 50 mm, text "50 mm" extractable. Embedded DejaVu Sans from matplotlib.
 - CLI: `render_preview.py <name>`; `export_print.py <name>`. Stale layout (hash mismatch) → `LAYOUT_STALE`; unfold.json whose `mesh_hash` differs from the current normalized.obj → `MESH_CHANGED` (export never writes an outdated pattern).
-- Speed: after an edit, `render_preview.run` should take at most about 2 s for a 320-face model on 5 pages; redraw only what changed if needed, but the output must stay identical to a full redraw.
+- Speed: after an edit, `render_preview.run` should take at most about 3 s for a 320-face model with artwork off (goal: 2 s); redraw only what changed if needed, but the output must stay identical to a full redraw.
+
+### 8a. Artwork (`settings.artwork: texture`)
+
+With `none` (default) every output is the same as before this setting existed: identical bytes for PDF, SVG and `labels.json`, identical pixels for PNGs (their metadata carries a code key).
+- `scripts/artwork.py` rasterises one image per sheet: `page_artwork(paths, unfold, layout, page_number, dpi, bleed_mm) -> PIL.Image | None` (RGBA, transparent where there is no artwork, None if the sheet has none). All geometry comes from `unfold.json` and `layout.json`; UVs, materials and images from `uv_source.json`. No new dependency (numpy, scipy, shapely, Pillow).
+- Per 2D triangle an affine map from page mm to UV, sampled bilinearly. UV origin is the **bottom-left** of the image (`row = (1 - v) * height`), for every source format as written by `mesh_prep`; u and v repeat outside 0–1 (glTF clamp and mirror modes are not recorded, everything repeats); a face lying within one copy of the image does not blend in the opposite border. When the image has more pixels than the print needs, it is area-averaged first (no aliasing). The printed side is the outside: artwork is never mirrored.
+- glTF: `base_color` is linear. It multiplies the image in linear light and the result is converted back to sRGB; a flat `base_color` is converted to sRGB. Alpha follows `alpha_mode` (missing = `OPAQUE`): `OPAQUE` ignores the alpha of image and colour, `MASK` prints a pixel fully or as white paper by `alpha_cutoff`, `BLEND` composites over white (in sRGB, as for OBJ). Vertex colours are not used. Any other format: image × `base_color` in sRGB. OBJ (`source_file` ends in `.obj`): the image is printed as it is and `base_color` is ignored, colour and alpha, because exporters write an average or arbitrary `Kd` next to `map_Kd`. In every format a null or unusable image gives a flat `base_color`; both null = white. For OBJ, image alpha is composited over white. Faces without a UV entry stay blank paper.
+- Bleed: artwork extends `artwork_bleed_mm` beyond **cut** sides and onto the base of flaps by repeating the colours at the edge, and never over another face of the island or within half of `padding_mm` of another island. The rest of a flap stays blank for glue. Between joined faces there is no gap and no visible seam line.
+- Layer order: artwork, then line work and text. The flap fill is drawn first, under the artwork. Fold lines and labels stay legible on dark artwork: they get a thin white halo, drawn only when the artwork is on; cut lines get a white rim on their outer side (where two cut sides lie flush it falls on the neighbouring face). In SVG the text halo is a second copy of the text in a group with `class="halo"`. Label positions, sizes and `labels.json` are the same with artwork on and off.
+- Outputs: page PNGs show the artwork at preview resolution; the PDF and the SVGs embed the image at `artwork_dpi`, placed in exact mm (SVG: `<image>` with a data URI inside a group with `class="artwork"`, so each file stands alone). `unfold_preview.png` stays line work only.
+- Artwork settings are part of the page PNG cache key, together with the hashes of `uv_source.json` and of every image used.
+- `export_print` with artwork on writes `work/export.json`: `{"version": 1, "layout_hash": "…", "artwork": {"mode": "texture", "dpi": 300, "bleed_mm": 1.0, "source_hash": "…"}}`, and deletes the file when artwork is off. `source_hash` covers `uv_source.json` and the images: `artwork.source_hash(paths)`.
+- Artwork on but no usable `uv_source.json` → error `NO_UV` (same details as section 6a) in `project.py artwork … on` and `export_print`; `render_preview` draws line work and warns `NO_UV`. A referenced image that is missing or unreadable → warning `TEXTURE_MISSING` (details `material`, `image`), and the material is drawn as flat `base_color`. Images are only read from inside the project folder. An image of more than 100 megapixels is not decoded and counts as unusable (`TEXTURE_MISSING`; the message gives the size). The SVG image reference is `xlink:href`, which older programs also read.
 
 ## 9. `project.py`
 
@@ -239,19 +265,26 @@ project.py new <name> <path_3d>
 project.py seam <name> cut|join|auto <edge_id>
 project.py flap <name> flip|hide|show <pair_id>
 project.py island <name> <island_id> [--page N] [--rotate DEG] [--move X Y] [--unlock]
+project.py artwork <name> on|off [--dpi N] [--bleed MM]
+                                              # section 8a
 project.py status <name>
 project.py qa <name>
 project.py show <name> <what> [<what> …]     # what: E012 | P003 | I2 | pairs | islands | folds
 ```
 - `show`: read-only lookup, so nobody needs `python -c` or jq. `{"items": […]}` with compact records and **no coordinates**: edge → id, kind, fold, angle_deg, length_mm, pair, override, cut_reason, islands; pair → id, edge, fold, angle_deg, length_mm, islands `[a, b]`, cut_reason (of its edge), flap `{island, hidden, flipped, height_mm, overlaps}` plus `auto_hidden: true` when set; island → id, number of faces, area_mm2, size_mm, pairs, neighbours `{island: [pair ids]}`, and page/x/y/w/h/rotation/locked when packed. `folds` lists only visible folds. Unknown ID → `ID_NOT_FOUND`. Lists are capped at 200 items with `"total"`.
-- `new`: fails with `PROJECT_EXISTS` if present. Copies the file (and for `.obj` its `.mtl`/textures if found), then `chmod a-w`.
+- `new`: fails with `PROJECT_EXISTS` if present. Copies the file (and for `.obj` its `.mtl`/textures if found), then `chmod a-w`. Companion files are copied only if their real path, after following symlinks, lies inside the folder of the source file.
 - `seam`: builds the new state in memory, calls `unfold.run` with it; saves state only if it succeeds. Accepts a pair ID too and resolves it. `auto` removes the override.
 - `flap flip` toggles `flip_side`. `hide`/`show` set `hidden`. Then re-runs unfold. An entry back at `flip_side: false, hidden: false` is removed (default), except after `show` on a pair whose flap unfold.json marks `auto_hidden`: that entry is kept, because it is what keeps the flap visible.
 - `island`: starts from the current placement in `layout.json`. `--move X Y` sets the absolute lower-left corner on the sheet in mm. `--rotate` sets the absolute rotation, keeping the footprint centre when no `--move`. Saves the lock, re-runs pack.
+- `artwork`: checks the source (`NO_UV`) and the values (`BAD_SETTING`; the bleed may not exceed half of `padding_mm`), saves the settings, then re-renders the page PNGs if a fresh layout exists. `off` keeps `artwork_dpi` and `artwork_bleed_mm`. It never touches `unfold.json`, `layout.json` or the overrides.
 - After `seam`/`flap`, if `layout.json` existed it re-runs pack too, then previews.
 - After a successful export with nothing stale and `qa` passing, `status.next_step` is null and the summary says the pattern is ready to print. If everything is fresh but `qa` reports errors, `next_step` is `/qa <ten>`, `ready_to_print` is false and `qa_errors` counts the error codes.
 - `qa` reads `work/labels.json` (if missing or stale: info `LABELS_NOT_RENDERED`). A pair with no printed ID on either side → error `PAIR_UNLABELED`; a pair between two different islands missing its ID on one side → warning `PAIR_HALF_LABELED`; same island, one side missing → info. An island without its ID → error `ISLAND_UNLABELED`. Suggestions: a larger `--height`, or `/edit-seam … join` for very short seams.
+- An island without its printed ID whose mean width (2 × face area / perimeter of its outline) is under 3 mm is too thin to fold or label: `qa` reports one error `ISLAND_TOO_THIN` (details `width_mm`) in place of `ISLAND_UNLABELED` and of `PAIR_UNLABELED` for pairs lying wholly on such islands. A narrow island that does carry its ID is not reported, and without a fresh `labels.json` the check is not made. A wider island without its ID stays `ISLAND_UNLABELED`, with a larger `--height` as suggestion. The suggestion is a `--height` that reaches 3 mm if every face still fits the page at that height, otherwise to thicken or remove that body in the source model.
+- A suggestion must be able to work. `FLAP_OVERLAP`: `/edit-flap … flip` only when the other side is actually free; otherwise the seam's `join` only if it reduces the overlaps without adding an island or hiding a flap; otherwise a larger `--height`, or trimming that flap by hand when no larger height fits. Edits are tried in memory, without writing any file, at most 8 per run; a suggestion that was not tried is worded as conditional. `status` runs the same checks without these trials.
 - `qa` must never suggest hiding the only flap of a seam as a routine fix; for tiny flaps it suggests a larger `--flap-width`, a larger `--height`, or `/edit-seam … join` where the join is possible.
+- When artwork is on but there is no usable `uv_source.json`, `status` is not ready to print, says why, and `next_step` is `/edit-artwork <name> off`, or `/prep <name>` when the file is stale or invalid. The `NO_UV` message of export names the same way out.
+- `status` also reports `artwork` (`none`|`texture`); the exported pattern is stale when `work/export.json` (missing = no artwork) disagrees with the artwork settings, or its `source_hash` with the current source.
 - `status`: stage reached, pages, islands, pairs, override counts, `seam_source` (and `charts` when not auto), outstanding warnings, stale files (unfold.json is stale when its `seam_source` differs from the settings), `next_step` (a slash command).
 - `qa`: machine checks over the JSON files, independent of the numbers the scripts reported: triangle areas and orientation, edge lengths against normalized.obj × scale, intra-island overlap, flap overlaps, page overflow, island overlap on a page, narrow corners (< 10°), short edges (< 3 mm), tiny flaps. Output `{"pass": bool, "issues": [{"severity": "error|warning|info", "code", "message", ids…, "suggestion": "/edit-flap … "}]}`.
 - Unknown project → `PROJECT_NOT_FOUND`. `status` never fails on missing files: it reports the stage. `qa` without `normalized.obj` → `NOT_PREPARED`, without `unfold.json` → `NOT_UNFOLDED`; without `layout.json` it checks the unfold only and adds an info issue `NOT_PACKED`.
@@ -287,7 +320,7 @@ printable_rect(paper, margin, furniture=True) -> (x0, y0, x1, y1)
 
 `run` signatures:
 ```python
-mesh_prep.run(name, weld_epsilon=None, up="z", decimate=None, blender=None) -> dict   # returns the stdout summary payload
+mesh_prep.run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator=None, drop_uv=False) -> dict   # returns the stdout summary payload
 unfold.run(name, state=None, *, height=None, flap_width=None, fold_threshold=None, paper=None, margin=None, reset=False, seams=None) -> dict
     # state given → use it instead of the file; always saves state on success
 pack_layout.run(name, state=None, *, height=None, paper=None, margin=None, padding=None) -> dict
@@ -314,8 +347,9 @@ Functions `cube()`, `tetrahedron()`, `house()`, `l_shape()` return `(vertices, f
 | `scripts/sample_meshes.py`, `tests/fixtures/` | 2 |
 | `CLAUDE.md`, `.claude/**/*.md` | 3 |
 | `.claude/settings.json`, `.claude/hooks/`, `tests/test_guard.py` | 4 |
-| `scripts/mesh_prep.py` | 5 |
+| `scripts/mesh_prep.py`, `scripts/decimate.py`, `tests/test_decimate.py`, `tests/test_gltf_materials.py` | 5 |
 | `scripts/unfold.py` | 6 |
 | `tests/test_invariants.py`, `tests/conftest.py` | 7 |
 | `scripts/pack_layout.py` | 8 |
-| `scripts/render_preview.py`, `scripts/export_print.py` | 9 |
+| `scripts/render_preview.py`, `scripts/export_print.py`, `scripts/artwork.py`, `tests/test_artwork.py` | 9 |
+| `tests/test_qa_suggestions.py` | 1 |

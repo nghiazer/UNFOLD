@@ -2,28 +2,68 @@
 
 Geometry comes from ``render_preview.page_primitives`` (one source for the
 preview, the SVG and the PDF).  Edge IDs are preview-only and never printed.
+With ``settings.artwork: texture`` the model's texture (``artwork.py``) lies under the line work.
 
 Usage: .venv/bin/python scripts/export_print.py <name>
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import os
+import struct
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import artwork  # noqa: E402
 import common  # noqa: E402
 import render_preview as rp  # noqa: E402
 from common import UnfoldError  # noqa: E402
 
 PT = 72.0 / 25.4
 SVG_NS = "http://www.w3.org/2000/svg"
+XLINK_NS = "http://www.w3.org/1999/xlink"
 FONT_NAME = "DejaVuSans"
 FONT_FAMILY = "DejaVu Sans, sans-serif"
 ROLE_ORDER = ["flap", "valley", "mountain", "cut", "label_island", "label_pair"]
+
+
+class _SheetImage:
+    """The artwork of one sheet, encoded once for the SVG files and once for the PDF."""
+
+    def __init__(self, image, dpi: float):
+        from PIL import Image
+        self.px = image.size
+        self.size_mm = tuple(n * 25.4 / dpi for n in image.size)
+        colours = Image.fromarray(np.asarray(image)[..., :3])
+        mask = image.getchannel("A")
+        jobs = [rp._in_thread(self._png, im) for im in (image, colours, mask)]    # zlib runs without the GIL
+        svg, rgb, alpha = (job() for job in jobs)
+        self.data_uri = "data:image/png;base64," + base64.b64encode(svg).decode("ascii")
+        self.rgb, self.alpha = _idat(rgb), _idat(alpha)
+
+    @staticmethod
+    def _png(im) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", compress_level=6)
+        return buf.getvalue()
+
+
+def _idat(png: bytes) -> bytes:
+    """The compressed pixel data of a PNG file."""
+    out, at = [], 8
+    while at < len(png):
+        n, kind = struct.unpack(">I4s", png[at:at + 8])
+        if kind == b"IDAT":
+            out.append(png[at + 8:at + 8 + n])
+        at += 12 + n
+    return b"".join(out)
 
 
 def _num(v: float) -> str:
@@ -54,7 +94,8 @@ def _atomic_write(path: Path, data: bytes) -> None:
 # SVG
 # --------------------------------------------------------------------------
 
-def _svg_page_group(prims: list[dict], page: int, H: float, y_offset: float) -> ET.Element:
+def _svg_page_group(prims: list[dict], page: int, H: float, y_offset: float,
+                    art: _SheetImage | None = None) -> ET.Element:
     g = ET.Element("g", {"id": f"page-{page}", "data-page": str(page)})
     if y_offset:
         g.set("transform", f"translate(0 {_num(y_offset)})")
@@ -86,6 +127,19 @@ def _svg_page_group(prims: list[dict], page: int, H: float, y_offset: float) -> 
             ET.SubElement(gf, "polygon", {
                 "points": " ".join(f"{_num(x)},{sy(y)}" for x, y in p["points"]),
                 "fill": rp.PRINT_FLAP_FILL, "stroke": "none"})
+    if art is not None:
+        w, h = art.size_mm
+        ga = ET.SubElement(g, "g", {"class": "artwork"})
+        ET.SubElement(ga, "image", {
+            "x": "0", "y": _num(H - h), "width": _num(w), "height": _num(h), "preserveAspectRatio": "none",
+            f"{{{XLINK_NS}}}href": art.data_uri})        # older programs do not read a plain href
+        rims, texts = rp.halo_primitives(prims)
+        gh = ET.SubElement(g, "g", {"class": "halo", "aria-hidden": "true"})
+        for p in rims:
+            line_el(gh, dict(p, print_color="#ffffff"))
+        for p in texts:                           # as text: whatever font the viewer uses, the rim fits the label
+            text_el(gh, p).attrib.update({"fill": "#ffffff", "stroke": "#ffffff", "stroke-linejoin": "round",
+                                          "stroke-width": _num(2 * rp.TEXT_HALO_MM)})
     for role in ("flap", "valley", "mountain", "cut", "leader"):
         items = [p for p in prims if p["type"] == "line" and p["role"] == role]
         if items:
@@ -119,8 +173,29 @@ def _svg_page_group(prims: list[dict], page: int, H: float, y_offset: float) -> 
     return g
 
 
+def _outline(p: dict):
+    """The glyph outlines of a text primitive as (operator, points in page mm); quadratics become cubics."""
+    path = rp.text_path(p["text"], p["size_mm"], p["x"], p["y"], p["rotation_deg"])
+    at = None
+    for pts, code in path.iter_segments(curves=True, simplify=False) if path is not None else ():
+        pts = np.asarray(pts, float).reshape(-1, 2)
+        if code == path.MOVETO:
+            yield "M", pts
+        elif code == path.LINETO:
+            yield "L", pts
+        elif code == path.CURVE3:
+            yield "C", np.array([at + (pts[0] - at) * 2 / 3, pts[1] + (pts[0] - pts[1]) * 2 / 3, pts[1]])
+        elif code == path.CURVE4:
+            yield "C", pts
+        elif code == path.CLOSEPOLY:
+            yield "Z", pts[:0]
+            continue
+        at = pts[-1]
+
+
 def _svg_doc(groups: list[ET.Element], W: float, H_total: float) -> bytes:
     ET.register_namespace("", SVG_NS)
+    ET.register_namespace("xlink", XLINK_NS)       # declared only in files that use it
     root = ET.Element(f"{{{SVG_NS}}}svg", {
         "width": f"{_num(W)}mm", "height": f"{_num(H_total)}mm", "viewBox": f"0 0 {_num(W)} {_num(H_total)}",
         "version": "1.1"})
@@ -138,7 +213,44 @@ def _hex(c: str):
     return HexColor(c)
 
 
-def _pdf(path: Path, pages: list[tuple[int, list[dict]]], W: float, H: float, title: str) -> None:
+def _pdf_image(c, name: str, art: _SheetImage) -> None:
+    """Draw the sheet image from the lower left corner of the page.
+
+    The compressed pixels of the PNGs go into the PDF as they are (Flate with PNG predictors): lossless and
+    about half the size of ``Canvas.drawImage``, which has no predictor.
+    """
+    from reportlab.pdfbase import pdfdoc
+
+    class Stream(pdfdoc.PDFObject):
+        def __init__(self, data, colors, space, smask=None):
+            self.data, self.colors, self.space, self.smask = data, colors, space, smask
+
+        def format(self, document):
+            s = pdfdoc.PDFStream(content=self.data)
+            d = s.dictionary
+            d["Type"], d["Subtype"] = pdfdoc.PDFName("XObject"), pdfdoc.PDFName("Image")
+            d["Width"], d["Height"] = art.px
+            d["ColorSpace"], d["BitsPerComponent"] = pdfdoc.PDFName(self.space), 8
+            d["Filter"] = pdfdoc.PDFName("FlateDecode")
+            d["DecodeParms"] = pdfdoc.PDFDictionary({
+                "Predictor": 15, "Colors": self.colors, "BitsPerComponent": 8, "Columns": art.px[0]})
+            if self.smask is not None:
+                d["SMask"] = self.smask
+            return s.format(document)
+
+    doc = c._doc
+    mask = doc.Reference(Stream(art.alpha, 1, "DeviceGray"), doc.getXObjectName(name + "-mask"))
+    image = Stream(art.rgb, 3, "DeviceRGB", mask)
+    doc.Reference(image, doc.getXObjectName(name))
+    doc.addForm(name, image)
+    c.saveState()
+    c.scale(art.size_mm[0] * PT, art.size_mm[1] * PT)
+    c.doForm(name)
+    c.restoreState()
+
+
+def _pdf(path: Path, pages: list[tuple[int, list[dict]]], W: float, H: float, title: str,
+         arts: dict[int, _SheetImage] | None = None) -> None:
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen.canvas import Canvas
@@ -166,6 +278,25 @@ def _pdf(path: Path, pages: list[tuple[int, list[dict]]], W: float, H: float, ti
                     path_.lineTo(x * PT, y * PT)
                 path_.close()
                 c.drawPath(path_, stroke=0, fill=1)
+        art = (arts or {}).get(number)
+        if art is not None:
+            _pdf_image(c, f"artwork-{number}", art)
+            rims, texts = rp.halo_primitives(prims)
+            for p in rims:
+                stroke(dict(p, print_color="#ffffff"))
+            # outlines, not text: extracting the text of the page must not find every label twice
+            c.setDash([])
+            c.setFillColor(_hex("#ffffff"))
+            c.setStrokeColor(_hex("#ffffff"))
+            c.setLineWidth(2 * rp.TEXT_HALO_MM * PT)
+            c.setLineJoin(1)
+            for p in texts:
+                shape = c.beginPath()
+                for op, pts in _outline(p):
+                    draw = {"M": shape.moveTo, "L": shape.lineTo, "C": shape.curveTo, "Z": shape.close}[op]
+                    draw(*(pts * PT).ravel().tolist())
+                c.drawPath(shape, stroke=1, fill=1)
+            c.setLineJoin(0)
         for role in ("flap", "valley", "mountain", "cut", "leader", "ruler", "legend"):
             for p in prims:
                 if p["type"] == "line" and p["role"] == role:
@@ -206,6 +337,10 @@ def run(name: str) -> dict:
     numbers = [pg["number"] for pg in layout["pages"]]
     if not numbers:
         raise UnfoldError("NOTHING_TO_EXPORT", "layout.json has no pages.", {})
+    active = artwork.active_settings(common.load_state(paths))
+    art = rp._Artwork(paths, *active) if active else None        # raises NO_UV before anything is written
+    arts: dict[int, _SheetImage] = {}
+    missing: list[dict] = []
     warnings: list[dict] = []
     pages: list[tuple[int, list[dict]]] = []
     report: dict = {}
@@ -215,6 +350,12 @@ def run(name: str) -> dict:
         pages.append((n, prims))
         report[n] = rp.label_report(unfold, layout, n, prims)
         warnings += w
+        if art is not None:
+            image, extra = art.page(unfold, layout, n, art.dpi)
+            missing += [x for x in extra if x not in missing]
+            if image is not None:
+                arts[n] = _SheetImage(image, art.dpi)
+    warnings += missing
 
     out = paths.output
     out.mkdir(parents=True, exist_ok=True)
@@ -225,21 +366,21 @@ def run(name: str) -> dict:
     for n, prims in pages:
         f = paths.page_svg(n)
         wanted.add(f.name)
-        _atomic_write(f, _svg_doc([_svg_page_group(prims, n, H, 0.0)], W, H))
+        _atomic_write(f, _svg_doc([_svg_page_group(prims, n, H, 0.0, arts.get(n))], W, H))
         files.append(paths.rel(f))
     for old in out.glob("pattern_p*.svg"):
         if old.name not in wanted:
             old.unlink()
 
     # all pages stacked, page 1 on top
-    groups = [_svg_page_group(prims, n, H, k * H) for k, (n, prims) in enumerate(pages)]
+    groups = [_svg_page_group(prims, n, H, k * H, arts.get(n)) for k, (n, prims) in enumerate(pages)]
     _atomic_write(paths.svg, _svg_doc(groups, W, H * len(pages)))
     files.append(paths.rel(paths.svg))
 
     fd, tmp = tempfile.mkstemp(dir=out, prefix=".pattern.pdf.", suffix=".tmp")
     os.close(fd)
     try:
-        _pdf(Path(tmp), pages, W, H, f"{name} - UNFOLD")
+        _pdf(Path(tmp), pages, W, H, f"{name} - UNFOLD", arts)
         os.chmod(tmp, _umask_mode())
         os.replace(tmp, paths.pdf)
     except BaseException:
@@ -248,10 +389,20 @@ def run(name: str) -> dict:
     files.append(paths.rel(paths.pdf))
 
     files.append(rp.write_labels(paths, layout, report))
+    record = paths.work / "export.json"
+    if art is None:
+        record.unlink(missing_ok=True)
+    else:
+        common.write_json(record, {
+            "version": 1, "layout_hash": common.file_hash(paths.layout),
+            "artwork": {"mode": "texture", "dpi": art.dpi, "bleed_mm": art.bleed_mm, "source_hash": art.source.hash}})
+        files.append(paths.rel(record))
     unlabeled = [(pid, i) for r in report.values() for pid, q in r["pairs"].items()
                  for i, (ok, on) in enumerate(zip(q["sides"], q["on_page"])) if on and not ok]
     summary = {"pair_sides_unlabeled": len(unlabeled), "pages": len(pages), "paper": layout["paper"]["name"], "size_mm": [W, H],
                "labels_omitted": sum(1 for w in warnings if w["code"] == "LABEL_OMITTED")}
+    if art is not None:
+        summary["artwork"] = {"mode": "texture", "dpi": art.dpi, "bleed_mm": art.bleed_mm, "pages": len(arts)}
     return {"project": name, "summary": summary, "warnings": warnings, "files": sorted(files)}
 
 

@@ -12,7 +12,7 @@ Cut source (`--seams`, stored as `settings.seam_source`; contract section 6a):
 - `auto`: automatic cuts (fewest pieces, possibly long and winding).
 - `uv`: cut along the source model's UV seams and material boundaries, like a hand papercraft maker: tidy, recognisable pieces, but usually more of them. UV charts that are too small (< 3 faces or < 150 mm²) are merged into a neighbour (preferring across a UV seam, long and flat edge; keeping material boundaries when possible). A UV chart can still be cut further if it self-overlaps or exceeds the paper size.
 - `material`: cut only along material boundaries. With a single material the warning `NO_SOURCE_SEAMS` is raised and the result equals `auto`.
-- Needs `work/uv_source.json` (source file has UVs, no `--decimate`); otherwise error `NO_UV`, state unchanged: use `--seams auto`.
+- Needs `work/uv_source.json` (source file has UVs; the built-in decimator keeps them, Blender and `--drop-uv` do not); otherwise error `NO_UV`, state unchanged: use `--seams auto`.
 - Stdout has `seam_source`, `charts` (`source` = UV chart count, `merged` = after merging small ones, `released_seams`), `source_cuts`.
 
 Output `work/unfold.json` (full structure: `docs/CONTRACT.md` section 6; look things up via `project.py show <name> <ID…|pairs|islands|folds>`, do not read the file directly):

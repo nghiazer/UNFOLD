@@ -18,6 +18,8 @@ UNFOLD is a workspace for [Claude Code](https://claude.com/claude-code) that rep
 - **Automatic unfolding**: splits the model into pieces (islands) so that no face overlaps another, pieces fit the paper, and there are few pieces and cuttable glue flaps. Edge lengths and areas are preserved up to rounding error.
 - **Correct mountain/valley folds**: mountain folds are dash-dot lines, valley folds are evenly dashed lines, still distinguishable when printed in black and white.
 - **Smart glue flaps**: exactly one flap per seam pair, with automatic side switching, shrinking and angled trimming so flaps do not cover other faces; an edge that is too short gets its flap hidden automatically, with a warning.
+- **Texture printing** (optional, off by default): `/edit-artwork <name> on` prints the model's texture or material colours on the pieces, with bleed past the cut lines. Needs a model with UVs.
+- **Built-in face reduction**: `/prep <name> --decimate N` needs no extra software and keeps UVs and materials.
 - **Local manual edits**: cut or join single edges, flip or hide flaps, lock a page, rotate or move a piece. Each change only affects the pieces involved, and undoing it restores the exact previous result.
 - **Shape-aware page packing**: small pieces nest into the concave parts of larger ones, using as few pages as possible; the result is deterministic (a rerun produces identical bytes).
 - **Print-ready output**: PDF and SVG at true size, a 50 mm ruler to check the print scale, a legend, seam pair IDs `P001` on both sides of each glue edge, and piece IDs `I1`.
@@ -26,7 +28,7 @@ UNFOLD is a workspace for [Claude Code](https://claude.com/claude-code) that rep
 
 ## Quick start
 
-Requirements: Python 3.10 or later, [Claude Code](https://claude.com/claude-code). Blender is only needed for automatic face reduction (`--decimate`).
+Requirements: Python 3.10 or later, [Claude Code](https://claude.com/claude-code). Nothing else is needed; Blender is an optional alternative for face reduction.
 
 ```bash
 git clone https://github.com/nghiazer/UNFOLD.git
@@ -74,6 +76,7 @@ flowchart LR
 | `/edit-seam`, `/edit-flap` | Cut/join edges, flip/hide/show flaps | updates `state.json` |
 | `/pack <name> [--paper A4\|Letter]` | Lay the pieces out on pages | `work/layout.json`, `page_NN.png` |
 | `/edit-layout <name> <I…>` | Lock the page, rotate or move one piece | updates `state.json` |
+| `/edit-artwork <name> <on\|off>` | Print the texture, or line work only | updates `state.json`, page previews |
 | `/qa <name>` | Check the printout, propose fix commands | list of problems by ID |
 | `/export-pattern <name>` | Export the pattern and the assembly guide | `output/pattern.pdf`, `pattern.svg`, `pattern_pNN.svg`, `assembly_guide.md` |
 | `/model-status <name>` | Summarize the state and the next step | |
@@ -101,11 +104,11 @@ UNFOLD/
 │   ├── WORKFLOW.md         each command, reading results, handling errors
 │   ├── ARCHITECTURE.md     architecture, data flow, algorithms
 │   └── CONTRACT.md         contract between the scripts (source of truth)
-├── scripts/                headless Python: mesh_prep, unfold, pack_layout, render_preview, export_print, project
+├── scripts/                headless Python: mesh_prep, unfold, pack_layout, render_preview, export_print, project, decimate, artwork
 ├── .claude/
 │   ├── commands/           slash commands /new-model … /model-status
 │   ├── agents/             mesh-inspector, unfolder-optimizer, print-qa, assembly-guide
-│   ├── skills/             mesh-prep, unfold-engine, pack-export, uv-texture-roadmap
+│   ├── skills/             mesh-prep, unfold-engine, pack-export, artwork-print
 │   ├── rules/              geometry invariants, print standards, token efficiency
 │   ├── hooks/              guard_input.py: blocks accidental writes to input/
 │   └── settings.json       script permissions, hook
@@ -132,8 +135,10 @@ Change the folder that holds the projects with the environment variable `UNFOLD_
 
 ## Current limitations
 
-- The printout has line work only, with no pictures or textures. The phase 2 design is in [`.claude/skills/uv-texture-roadmap/`](.claude/skills/uv-texture-roadmap/SKILL.md); there is no code yet.
-- Meshes with too many faces (level `too_many`) should be reduced first: `--decimate N` needs Blender, or reduce the faces in your 3D software.
+- An OBJ file that names two material files on one `mtllib` line gets no materials.
+- With `--decimate`, a model whose textured parts have many small UV charts may stop above the target unless `--drop-uv` is given (which loses the texture and colours).
+- With texture printing, faces without UVs stay blank, vertex colours are not printed, textures always repeat (glTF clamp and mirror modes are ignored), and images over 100 megapixels are not used.
+- Self-intersections created by decimation are not checked.
 - Script messages and Claude's replies are in English.
 
 ## Contributing

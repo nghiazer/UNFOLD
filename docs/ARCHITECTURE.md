@@ -12,7 +12,7 @@ flowchart TB
         direction LR
         CMD["commands/<br/>/new-model … /export-pattern"]
         AG["agents/<br/>mesh-inspector · unfolder-optimizer<br/>print-qa · assembly-guide"]
-        SK["skills/<br/>mesh-prep · unfold-engine<br/>pack-export · uv-texture-roadmap"]
+        SK["skills/<br/>mesh-prep · unfold-engine<br/>pack-export · artwork-print"]
         RU["rules/ + CLAUDE.md<br/>hard rules"]
         HK["hooks/guard_input.py<br/>settings.json"]
     end
@@ -22,8 +22,11 @@ flowchart TB
     subgraph PY["Python layer (scripts/)"]
         direction LR
         MP[mesh_prep.py] --> UF[unfold.py] --> PK[pack_layout.py] --> RP[render_preview.py] --> EX[export_print.py]
-        PR["project.py<br/>new · seam · flap · island<br/>status · qa · show"]
+        PR["project.py<br/>new · seam · flap · island<br/>artwork · status · qa · show"]
         CM[common.py]
+        DC[decimate.py] -.-> MP
+        AW[artwork.py] -.-> RP
+        AW -.-> EX
     end
 
     PY --> FS[("projects/&lt;name&gt;/<br/>input · state.json · work · output")]
@@ -89,7 +92,7 @@ Some commitments that come with this:
 1. Reads OBJ with its own parser (concave n-gons are cut by ear clipping); STL, glTF/GLB, PLY and OFF go through trimesh. A glTF scene is flattened using the node transforms, mirroring transforms flip the face winding, and then Y-up is rotated to Z-up.
 2. Welds vertices with an epsilon relative to the bounding box diagonal, drops degenerate and duplicate faces, splits T-junctions.
 3. Makes face winding consistent on each patch; every closed shell gets outward normals (a shell nested inside another is kept as a hollow cavity); open patches get the most plausible guess.
-4. Optional face reduction through Blender running in the background, followed by another cleanup.
+4. Optional face reduction, followed by another cleanup. The default is `decimate.py` (quadric-error edge collapse in numpy/scipy, deterministic, keeps UVs, materials, borders and topology); Blender running in the background is an alternative that drops UVs and materials.
 5. Rates complexity by the number of coplanar face groups (adjacent triangles that differ by less than 0.5°).
 
 The output mesh keeps its source units; only choosing `--height` at the unfold step gives mm.
@@ -117,14 +120,19 @@ The output mesh keeps its source units; only choosing `--height` at the unfold s
 - Pair labels `P…` are placed in this order of preference: inside the face next to the edge; on the flap; a leader line to free space on the same piece; text straddling a fold line; finally size 0.92 mm. A label never sits on discarded paper. Short edges and crowded pages are handled first; every label is placed at the smallest size first and enlarged where there is room. The result is written to `work/labels.json` so `qa` can check it.
 - The PDF is made with reportlab and embeds the DejaVu Sans font (it covers non-English piece and project names); the 50 mm ruler is exact; the SVG has the exact sheet size (`width="210mm"`, `viewBox="0 0 210 297"`).
 
+### `artwork.py`: the artwork layer
+
+Off by default. When on, it paints one image per page from `unfold.json`, `layout.json` and `uv_source.json`: each triangle is mapped to its UVs, the colours bleed past cut lines and onto flap bases, and the image lies under the line work, which gets a thin white halo. `render_preview.py` and `export_print.py` both use it; `export_print.py` records what it exported in `work/export.json` so `status` can tell when the pattern is out of date.
+
 ### `project.py`: entry point for edits and lookups
 
 | Subcommand | Role |
 |---|---|
 | `new` | Create a project, copy and lock the source file |
 | `seam`, `flap`, `island` | Change intent: build a new state, rerun unfold/pack/preview, write the state on success |
+| `artwork` | Turn texture printing on or off, set resolution and bleed, redraw the previews |
 | `status` | Stage, summary numbers, stale files, `next_step` |
-| `qa` | Independent check on the JSON: triangle areas and orientation, edge lengths against the mesh × scale, overlap, flaps, page overflow, narrow corners, short edges, missing labels. Returns `pass` and `issues[]` with a `suggestion` that is a slash command |
+| `qa` | Independent check on the JSON: triangle areas and orientation, edge lengths against the mesh × scale, overlap, flaps, page overflow, narrow corners, short edges, missing labels, pieces too thin to fold. Returns `pass` and `issues[]` with a `suggestion` that is a slash command |
 | `show` | Look up one or more IDs, with no coordinates, so Claude does not have to read large JSON files |
 
 `qa` deliberately does not trust the numbers the other scripts report: it recomputes from `normalized.obj` and the JSON files.
@@ -156,7 +164,7 @@ Handing work to agents keeps the main session short (an agent reads PNGs and run
 
 ### Skills (`skills/`)
 
-Background knowledge loaded when needed: `mesh-prep`, `unfold-engine` and `pack-export` describe the scripts, JSON fields and error codes of each stage. `uv-texture-roadmap` is the phase 2 design (texture printing) and has **no code yet**.
+Background knowledge loaded when needed: `mesh-prep`, `unfold-engine` and `pack-export` describe the scripts, JSON fields and error codes of each stage. `artwork-print` describes texture printing.
 
 ### Protecting the source file: three layers
 
@@ -185,5 +193,6 @@ Background knowledge loaded when needed: `mesh-prep`, `unfold-engine` and `pack-
 
 ## 8. Possible extensions
 
-- **Texture printing (phase 2)**: the data already exists (`work/uv_source.json`, the 2D triangle coordinates in `unfold.json`, the placements in `layout.json`). The planned algorithm: a per-triangle affine transform from the texture image to the page, 0.5-1 mm bleed, inserted as a background layer under the line work. See [`.claude/skills/uv-texture-roadmap/SKILL.md`](../.claude/skills/uv-texture-roadmap/SKILL.md).
 - Adding a paper size: `common.PAPER_SIZES`, then the contract and tests.
+- A check for self-intersections after decimation.
+- Reading several material files named on one OBJ `mtllib` line.

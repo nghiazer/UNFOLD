@@ -48,3 +48,62 @@ def test_status_not_ready_when_qa_fails(new_project, monkeypatch):
     s = out["summary"]
     assert s["ready_to_print"] is False and s["next_step"] == "/qa qa_gate", s
     assert s["qa_errors"] == {"PAIR_UNLABELED": 1}, s
+
+
+# The label search works in batches (contract section 8, speed). It must pick what a one-by-one search picks.
+
+def test_components_match_a_flood_fill():
+    import numpy as np
+    from scipy import ndimage
+    import render_preview as rp
+    rng = np.random.default_rng(3)
+    for k in range(120):
+        m = rng.random((rng.integers(1, 40), rng.integers(1, 40))) < rng.random()
+        if k % 2:
+            m = np.repeat(np.repeat(m, 3, 0), 4, 1)
+        ours, theirs = rp._components(m), ndimage.label(m, structure=np.ones((3, 3), int))[0]
+        pairs = np.unique(np.stack([ours.ravel(), theirs.ravel()], 1), axis=0)
+        assert len(pairs) == len(np.unique(ours)) == len(np.unique(theirs))
+        assert ((ours == 0) == (theirs == 0)).all()
+
+
+def test_batched_label_spots_equal_a_one_by_one_search():
+    import math
+    import numpy as np
+    import shapely
+    from shapely.prepared import prep
+    import render_preview as rp
+    rng = np.random.default_rng(5)
+    found = 0
+    for _ in range(12):
+        scene = rp._Scene()
+        ends = rng.uniform(5, 75, (14, 2))
+        scene.add_lines([(a, a + rng.uniform(-15, 15, 2), 0.3, bool(k % 2)) for k, a in enumerate(ends)])
+        scene.init_raster(80, 80)
+        for x, y in rng.uniform(5, 70, (6, 2)):
+            scene.add_box(shapely.box(x, y, x + 6, y + 3))
+        scene.freeze_placed()
+        for x, y in rng.uniform(5, 70, (6, 2)):
+            scene.add_box(shapely.box(x, y, x + 6, y + 3))
+        region = prep(shapely.box(2, 2, 78, 78))
+        for k in range(25):
+            a, b = rng.uniform(5, 75, 2), rng.uniform(5, 75, 2)
+            side, soft, sizes = (1, -1)[k % 2], k % 3 != 0, (3.2, 2.2, 1.65)
+            got = rp._place_beside_edge(scene, region, "P123", a, b, side, sizes, rp.PAIR_FRACS, soft=soft)
+            d = b - a
+            L = float(np.hypot(*d))
+            t = d / L
+            n = side * np.array([-t[1], t[0]])
+            rot = rp._readable_angle(math.degrees(math.atan2(t[1], t[0])))
+            want = None
+            for size in sizes:
+                x0, y0, x1, y1 = rp.text_extents("P123", size)
+                for s in rp._positions(L, (x1 - x0) / 2 + 0.7, rp.PAIR_FRACS):
+                    for off in rp.BESIDE_OFFSETS:
+                        c = a + t * s + n * (off + (y1 - y0) / 2 + rp.LABEL_PAD)
+                        x, y = rp.anchor_for_center("P123", size, c[0], c[1], rot)
+                        if want is None and scene.free(rp._box_poly("P123", size, x, y, rot), region, soft):
+                            want = (float(x), float(y), size, rot)
+            assert (got and got[:4]) == want
+            found += want is not None
+    assert found > 100

@@ -30,14 +30,20 @@ MAX_UNFOLD_PX = 3600
 
 PAIR_SIZES = (3.2, 2.8, 2.5)      # em size in mm; digits are ~0.73 em high => >= 1.8 mm
 EDGE_SIZES = (2.4, 2.1)
+EDGE_FRACS = (0.25, 0.75, 0.5, 0.12, 0.88)
 ISLAND_SIZES = (10.0, 8.0, 6.5, 5.0, 4.0, 3.2, 2.6, 2.1, 1.65)
 LABEL_GAP = 0.6                   # mm between line and label box
+BESIDE_OFFSETS = (LABEL_GAP, 1.8, 3.2)
+EDGE_OFFSETS = (LABEL_GAP, 1.8)
 LABEL_PAD = 0.18                  # mm clearance around every box
 LINE_PAD = 0.12                   # extra clearance around drawn lines
 LEADER_CLEAR = 0.05               # gap between a leader (LEADER_HALF wide each side) and any drawn line
 LEADER_HALF = 0.075
 
 FLAT_HINT_DASH = [1.5, 1.5]
+HALO_MM = 0.15                    # white rim around fold lines and labels, only on sheets with artwork
+TEXT_HALO_MM = 0.25
+HALO_TEXTS = ("label_island", "label_pair", "label_edge")
 PRINT_FLAP_FILL = "#eef3ea"
 
 TEXT_COLORS = {
@@ -59,6 +65,8 @@ _EXT_CACHE: dict[str, tuple[float, float, float, float]] = {}
 _PEN_CACHE: dict[str, list] = {}
 _GLYPHS: dict[str, tuple] = {}
 _FT = None
+_CHARS: dict[str, tuple] = {}     # char -> (glyph index, bbox, advance), 26.6 units at size 100
+_KERN: dict[tuple, float] = {}
 
 
 def _extents1(text: str) -> tuple[float, float, float, float]:
@@ -74,21 +82,25 @@ def _extents1(text: str) -> tuple[float, float, float, float]:
             _FT = FT2Font(str(font_path()))
             _FT.set_size(100, 72)
         f = _FT
+        for ch in text:
+            if ch not in _CHARS:
+                g = f.load_char(ord(ch), flags=LoadFlags.NO_HINTING)
+                _CHARS[ch] = f.get_char_index(ord(ch)), g.bbox, g.linearHoriAdvance / 65536
         x, prev = 0.0, None
         pens = []
         x0 = y0 = 1e9
         x1 = y1 = -1e9
         for ch in text:
-            g = f.load_char(ord(ch), flags=LoadFlags.NO_HINTING)
-            idx = f.get_char_index(ord(ch))
+            idx, bb, advance = _CHARS[ch]
             if prev is not None:
-                x += f.get_kerning(prev, idx, Kerning.UNFITTED) / 64
+                if (prev, idx) not in _KERN:
+                    _KERN[(prev, idx)] = f.get_kerning(prev, idx, Kerning.UNFITTED) / 64
+                x += _KERN[(prev, idx)]
             pens.append((ch, x / 100.0))
             if ch != " ":
-                bb = g.bbox
                 x0, x1 = min(x0, x + bb[0] / 64), max(x1, x + bb[2] / 64)
                 y0, y1 = min(y0, bb[1] / 64), max(y1, bb[3] / 64)
-            x += g.linearHoriAdvance / 65536
+            x += advance
             prev = idx
         if x0 > x1:
             x0 = y0 = x1 = y1 = 0.0
@@ -170,6 +182,47 @@ def _rot(rotation_deg: float):
     return np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
 
 
+def _components(free):
+    """8-connected components of a boolean raster (int32 labels, 0 = not set), by merging row runs.
+
+    Same partition as ``scipy.ndimage.label`` with a full 3x3 structure (the numbers may differ), without
+    importing scipy.ndimage, which takes longer than labelling a sheet.
+    """
+    ny, nx = free.shape
+    d = np.diff(np.pad(free, ((0, 0), (1, 1))).astype(np.int8), axis=1)
+    rows, start = np.nonzero(d == 1)
+    end = np.nonzero(d == -1)[1]                  # one past the last cell of each run
+    n = len(rows)
+    out = np.zeros((ny, nx), np.int32)
+    if not n:
+        return out
+    # runs of the previous row that touch a run (diagonals included): end >= start and start <= end
+    w = nx + 2
+    lo = np.searchsorted(rows * w + end, (rows - 1) * w + start, side="left")
+    hi = np.searchsorted(rows * w + start, (rows - 1) * w + end, side="right")
+    cnt = np.maximum(hi - lo, 0)
+    i = np.repeat(np.arange(n), cnt)
+    j = np.arange(len(i)) - np.repeat(np.cumsum(cnt) - cnt, cnt) + np.repeat(lo, cnt)
+    label = np.arange(n)
+    while len(i):                                 # hook every root to its smallest neighbour, then flatten
+        a, b = label[i], label[j]
+        diff = a != b
+        if not diff.any():
+            break
+        i, j, a, b = i[diff], j[diff], a[diff], b[diff]
+        np.minimum.at(label, np.maximum(a, b), np.minimum(a, b))
+        while True:
+            up = label[label]
+            if (up == label).all():
+                break
+            label = up
+    label = label.astype(np.int64) + 1
+    delta = np.zeros((ny, nx + 1), np.int64)
+    delta[rows, start] = label
+    np.subtract.at(delta, (rows, end), label)
+    return np.cumsum(delta, axis=1)[:, :nx].astype(np.int32)
+
+
 class _Scene:
     """Collision bookkeeping for one sheet (or the unpacked canvas).
 
@@ -182,13 +235,17 @@ class _Scene:
         self.thin_hard: list = []         # lines grown by half their width + LEADER_CLEAR: what a leader must miss
         self.thin_soft: list = []
         self.placed: list = []
-        self.prep_hard = self.prep_all = None
+        self.unions: dict = {}
+        self.preps: dict = {}
+        self.trees: dict = {}
+        self.starts: dict = {}             # memo of _leader_start
         self.res = 0.25            # raster cell, mm: proposes label spots, shapely verifies them
         self.m_hard = self.m_soft = self.occ = None
         self.masks: dict = {}
-        self._thin_geoms = None
         self._thin_rasters = None
         self.painted: set = set()          # id() of boxes painted into occ
+        self.beside: dict = {}             # memo of _fill_beside
+        self.fixed = None                  # tree of the boxes placed when freeze_placed was called
 
     def _raster(self, geoms):
         from PIL import Image, ImageDraw
@@ -220,36 +277,26 @@ class _Scene:
         self.m_hard_thin
         return self._thin_rasters[1]
 
-    def _thin(self):
-        if self._thin_geoms is None:
-            import shapely
-            from shapely.ops import unary_union
-            from shapely.prepared import prep
-            h = unary_union(self.thin_hard) if self.thin_hard else None
-            a = unary_union(self.thin_hard + self.thin_soft) if (self.thin_hard or self.thin_soft) else None
-            for g in (h, a):
-                if g is not None:
-                    shapely.prepare(g)
-            self._thin_geoms = (h, a, prep(h) if h is not None else None, prep(a) if a is not None else None)
-        return self._thin_geoms
-
     def thin_geom(self, soft):
         """Union of the lines a leader must miss (fold lines too if ``soft``), shapely.prepare()d, or None."""
-        return self._thin()[1 if soft else 0]
+        return self._union("thin", soft)
 
-    @property
-    def prep_hard_thin(self):
-        return self._thin()[2]
-
-    @property
-    def prep_all_thin(self):
-        return self._thin()[3]
+    def leader_blocked(self, geoms, soft, distance=None):
+        """For each geometry: does it touch (come within ``distance`` of) a line a leader must miss?
+        Asks the single lines through a tree, which is much cheaper to build than their union."""
+        import shapely
+        if soft not in self.trees:
+            self.trees[soft] = shapely.STRtree(self.thin_hard + self.thin_soft if soft else self.thin_hard)
+        out = np.zeros(len(geoms), bool)
+        q = (self.trees[soft].query(geoms, predicate="intersects") if distance is None
+             else self.trees[soft].query(geoms, predicate="dwithin", distance=distance))
+        out[q[0]] = True
+        return out
 
     def faces_cc(self):
         """Connected components of the cells clear of every drawn line (roughly: one per face); 0 on lines."""
         if self._faces_cc is None:
-            from scipy import ndimage
-            self._faces_cc = ndimage.label(~(self.m_hard_thin | self.m_soft_thin), structure=np.ones((3, 3), int))[0]
+            self._faces_cc = _components(~(self.m_hard_thin | self.m_soft_thin))
         return self._faces_cc
 
     def region_mask(self, key, geom):
@@ -267,26 +314,46 @@ class _Scene:
             self.masks[key] = ~np.asarray(img, dtype=bool)
         return self.masks[key]
 
-    def add_line(self, a, b, width, soft=False):
-        from shapely.geometry import LineString
-        ln = LineString([a, b])
-        (self.soft_geoms if soft else self.hard_geoms).append(ln.buffer(width / 2 + LINE_PAD, cap_style=2))
-        (self.thin_soft if soft else self.thin_hard).append(ln.buffer(width / 2 + LEADER_CLEAR, cap_style=2))
-
-    def seal(self):
-        from shapely.ops import unary_union
-        from shapely.prepared import prep
-        hard = unary_union(self.hard_geoms) if self.hard_geoms else None
-        both = unary_union(self.hard_geoms + self.soft_geoms) if (self.hard_geoms or self.soft_geoms) else None
-        self.prep_hard = prep(hard) if hard is not None else None
-        self.prep_all = prep(both) if both is not None else None
-        self.obstacles = both  # used to carve free space for island labels
-        self.obstacles_hard = hard
+    def add_lines(self, lines):
+        """``lines``: [(a, b, width_mm, soft)]; a soft line (fold) may be crossed by a label as a last resort."""
         import shapely
-        self.vec = {"hard": hard, "all": both}   # for vectorised tests
-        for g in self.vec.values():
-            if g is not None:
-                shapely.prepare(g)
+        if not lines:
+            return
+        ln = shapely.linestrings([(a, b) for a, b, _, _ in lines])
+        half = np.array([w for _, _, w, _ in lines]) / 2
+        for grow, soft_to, hard_to in ((LINE_PAD, self.soft_geoms, self.hard_geoms),
+                                       (LEADER_CLEAR, self.thin_soft, self.thin_hard)):
+            for g, (_, _, _, soft) in zip(shapely.buffer(ln, half + grow, cap_style="flat"), lines):
+                (soft_to if soft else hard_to).append(g)
+
+    def _union(self, kind, soft):
+        """Prepared union of the ``kind`` ("wide" for labels, "thin" for leaders) line geometries, with the
+        fold lines if ``soft``; None without lines. Built on first use: many sheets never need all four."""
+        if (kind, soft) not in self.unions:
+            import shapely
+            hard, folds = (self.hard_geoms, self.soft_geoms) if kind == "wide" else (self.thin_hard, self.thin_soft)
+            geoms = hard + folds if soft else hard
+            u = shapely.union_all(geoms) if geoms else None
+            if u is not None:
+                shapely.prepare(u)
+            self.unions[(kind, soft)] = u
+        return self.unions[(kind, soft)]
+
+    def _prep(self, kind, soft):
+        if (kind, soft) not in self.preps:
+            from shapely.prepared import prep
+            u = self._union(kind, soft)
+            self.preps[(kind, soft)] = None if u is None else prep(u)
+        return self.preps[(kind, soft)]
+
+    def lines_geom(self, soft):
+        """Union of the lines a label must miss (fold lines too if ``soft``), shapely.prepare()d, or None."""
+        return self._union("wide", soft)
+
+    def freeze_placed(self):
+        """The boxes placed so far stay for good: from now on _fill_beside leaves out the spots they block."""
+        import shapely
+        self.fixed = shapely.STRtree([q for _, q in self.placed]) if self.placed else None
 
     def repaint(self):
         """Rebuild the occupancy raster from the placed boxes that were painted (after remove_boxes)."""
@@ -324,28 +391,55 @@ class _Scene:
 
     def remove_boxes(self, geoms):
         """Forget placed boxes (by identity); the occupancy raster is left as is (see repaint)."""
-        self.placed[:] = [e for e in self.placed if not any(e[1] is g for g in geoms)]
+        gone = {id(g) for g in geoms}
+        self.placed[:] = [e for e in self.placed if id(e[1]) not in gone]
+
+    def clear_of_lines(self, polys, region=None, soft=True):
+        """Indices of the ``polys`` inside ``region`` (prepared) that touch no drawn line: ``free`` without
+        the placed boxes, for a whole batch."""
+        import shapely
+        idx = np.arange(len(polys))
+        if region is not None:
+            idx = idx[shapely.contains(region.context, polys)]
+        if len(idx) and (lines := self.lines_geom(soft)) is not None:
+            idx = idx[~shapely.intersects(lines, polys[idx])]
+        return idx
 
     def free(self, poly, region=None, soft=True) -> bool:
         if region is not None and not region.contains(poly):
             return False
-        pr = self.prep_all if soft else self.prep_hard
+        pr = self._prep("wide", soft)
         if pr is not None and pr.intersects(poly):
             return False
-        x0, y0, x1, y1 = poly.bounds
-        for (a0, b0, a1, b1), q in self.placed:
-            if a0 <= x1 and x0 <= a1 and b0 <= y1 and y0 <= b1 and q.intersects(poly):
-                return False
-        return True
+        return not self.hits_placed(poly)
 
 
 def _box_poly(text, size, x, y, rot):
-    from shapely.geometry import Polygon
+    import shapely
     x0, y0, x1, y1 = text_extents(text, size)
     c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
-    return Polygon([(x + px * c - py * s, y + px * s + py * c)
-                    for px, py in ((x0 - LABEL_PAD, y0 - LABEL_PAD), (x1 + LABEL_PAD, y0 - LABEL_PAD),
-                                   (x1 + LABEL_PAD, y1 + LABEL_PAD), (x0 - LABEL_PAD, y1 + LABEL_PAD))])
+    return shapely.polygons([(x + px * c - py * s, y + px * s + py * c)
+                             for px, py in ((x0 - LABEL_PAD, y0 - LABEL_PAD), (x1 + LABEL_PAD, y0 - LABEL_PAD),
+                                            (x1 + LABEL_PAD, y1 + LABEL_PAD), (x0 - LABEL_PAD, y1 + LABEL_PAD))])
+
+
+def _boxes_at(text, size, cx, cy, rot):
+    """``anchor_for_center`` + ``_box_poly`` for arrays of box centres: (anchor x, anchor y, polygons).
+
+    The same floating point operations in the same order as the scalar functions, so the results are
+    bit-identical and a batch search picks exactly the spot a one-by-one search would.
+    """
+    import shapely
+    x0, y0, x1, y1 = text_extents(text, size)
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    x, y = cx - (mx * c - my * s), cy - (mx * s + my * c)
+    P = np.empty((len(x), 4, 2))
+    for k, (px, py) in enumerate(((x0 - LABEL_PAD, y0 - LABEL_PAD), (x1 + LABEL_PAD, y0 - LABEL_PAD),
+                                  (x1 + LABEL_PAD, y1 + LABEL_PAD), (x0 - LABEL_PAD, y1 + LABEL_PAD))):
+        P[:, k, 0] = x + px * c - py * s
+        P[:, k, 1] = y + px * s + py * c
+    return x, y, shapely.polygons(P)
 
 
 def _readable_angle(ang: float) -> float:
@@ -370,28 +464,137 @@ def _positions(L, half, fracs):
     return out
 
 
-def _place_beside_edge(scene, region, text, a, b, side, sizes, fracs, offsets=(LABEL_GAP, 1.8, 3.2), soft=True,
+def _beside_key(region, text, a, b, side, size, fracs, offsets, soft):
+    return id(region), text, a[0], a[1], b[0], b[1], side, size, fracs, offsets, soft
+
+
+def _fill_beside(scene, requests) -> None:
+    """Compute and remember, for each (region, text, a, b, side, size, fracs, offsets, soft), the label spots
+    beside segment a->b that lie in ``region`` and touch no drawn line and no frozen box, in order of preference.
+
+    None of this depends on the labels placed since freeze_placed, so it is computed once per sheet, for as many requests
+    as possible in one batch (thousands of boxes; shapely called one by one took most of the rendering time).
+    The spots come in two parts, the first few and the rest; here the rest is computed only for requests
+    without any spot in the first part, otherwise when somebody asks for it (_beside_spots).
+    """
+    requests = [r for r in requests if _beside_key(*r) not in scene.beside]
+    _compute_beside(scene, requests, 0)
+    _compute_beside(scene, [r for r in requests if not scene.beside[_beside_key(*r)][0]], 1)
+
+
+def _fill_first_beside(scene, chains) -> None:
+    """``chains``: lists of requests of which only the first one with a spot is likely to be needed."""
+    k = 0
+    while chains:
+        _fill_beside(scene, [c[k] for c in chains])
+        chains = [c for c in chains if k + 1 < len(c) and not any(scene.beside[_beside_key(*c[k])])]
+        k += 1
+
+
+def _beside_spots(scene, request):
+    """The spots of one request, in order of preference; computes what is still missing."""
+    key = _beside_key(*request)
+    if key not in scene.beside:
+        _fill_beside(scene, [request])
+    yield from scene.beside[key][0]
+    if scene.beside[key][1] is None:
+        _compute_beside(scene, [request], 1)
+    yield from scene.beside[key][1]
+
+
+BESIDE_FIRST = 6      # spots in the first part
+
+
+def _compute_beside(scene, requests, part) -> None:
+    import shapely
+    todo = {}
+    for r in requests:
+        k = _beside_key(*r)
+        entry = scene.beside.setdefault(k, [None, None])
+        if entry[part] is None:
+            entry[part] = []
+            todo[k] = r
+    if not todo:
+        return
+    reqs = list(todo.values())
+    A = np.array([r[2] for r in reqs], float)
+    D = np.array([r[3] for r in reqs], float) - A
+    L = np.hypot(D[:, 0], D[:, 1])
+    ok = L >= 1e-9
+    T = D / np.where(ok, L, 1.0)[:, None]
+    side = np.array([r[4] for r in reqs], float)
+    N = side[:, None] * np.stack([-T[:, 1], T[:, 0]], 1)
+    who, along, away, rots, rows = [], [], [], [], []
+    for i, ((_, text, _, _, _, size, fracs, offsets, _), good) in enumerate(zip(reqs, ok.tolist())):
+        rot = _readable_angle(math.degrees(math.atan2(T[i, 1], T[i, 0]))) if good else 0.0
+        rots.append(rot)
+        x0, y0, x1, y1 = text_extents(text, size)
+        rows.append((x0, y0, x1, y1, math.cos(math.radians(rot)), math.sin(math.radians(rot))))
+        if not good:
+            continue
+        w, h = x1 - x0, y1 - y0
+        spots = [(s, off) for s in _positions(float(L[i]), w / 2 + 0.7, fracs) for off in offsets]
+        for s, off in spots[BESIDE_FIRST:] if part else spots[:BESIDE_FIRST]:
+            who.append(i)
+            along.append(s)
+            away.append(off + h / 2 + LABEL_PAD)
+    if not who:
+        return
+    who, along, away = np.array(who), np.array(along), np.array(away)
+    x0, y0, x1, y1, c, s = np.array(rows)[who].T
+    # the same floating point operations as anchor_for_center and _box_poly, hence the same bits
+    cx = A[who, 0] + T[who, 0] * along + N[who, 0] * away
+    cy = A[who, 1] + T[who, 1] * along + N[who, 1] * away
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    X, Y = cx - (mx * c - my * s), cy - (mx * s + my * c)
+    P = np.empty((len(who), 4, 2))
+    for k, (px, py) in enumerate(((x0 - LABEL_PAD, y0 - LABEL_PAD), (x1 + LABEL_PAD, y0 - LABEL_PAD),
+                                  (x1 + LABEL_PAD, y1 + LABEL_PAD), (x0 - LABEL_PAD, y1 + LABEL_PAD))):
+        P[:, k, 0] = X + px * c - py * s
+        P[:, k, 1] = Y + px * s + py * c
+    # boxes with a corner off the region's bounding box are out: cheap, and most of the misses on small faces
+    groups: dict = {}
+    for i, r in enumerate(reqs):
+        groups.setdefault((id(r[0]), r[8]), (r[0], r[8], []))[2].append(i)
+    group_of = np.empty(len(reqs), int)
+    for g, (_, _, members) in enumerate(groups.values()):
+        group_of[members] = g
+    group_of = group_of[who]
+    keep, polys = [], []
+    for g, (region, soft, _) in enumerate(groups.values()):
+        idx = np.nonzero(group_of == g)[0]
+        bx0, by0, bx1, by1 = region.context.bounds if not region.context.is_empty else (0.0, 0.0, 0.0, 0.0)
+        Q = P[idx]
+        idx = idx[(Q[:, :, 0].min(1) >= bx0) & (Q[:, :, 0].max(1) <= bx1)
+                  & (Q[:, :, 1].min(1) >= by0) & (Q[:, :, 1].max(1) <= by1)]
+        if not len(idx):
+            continue
+        q = shapely.polygons(P[idx])
+        sel = scene.clear_of_lines(q, region, soft)
+        if scene.fixed is not None and len(sel):
+            taken = np.zeros(len(sel), bool)
+            taken[scene.fixed.query(q[sel], predicate="intersects")[0]] = True
+            sel = sel[~taken]
+        keep.append(idx[sel])
+        polys.append(q[sel])
+    if not keep:
+        return
+    keep, polys = np.concatenate(keep), np.concatenate(polys)
+    order = np.argsort(keep)
+    keys = list(todo)
+    for j, poly in zip(keep[order].tolist(), polys[order]):
+        i = who[j]
+        scene.beside[keys[i]][part].append((float(X[j]), float(Y[j]), reqs[i][5], rots[i], poly))
+
+
+def _place_beside_edge(scene, region, text, a, b, side, sizes, fracs, offsets=BESIDE_OFFSETS, soft=True,
                        accept=None):
     """Try to put ``text`` beside segment a->b on the left (side=+1) or right (side=-1).
     Returns (x, y, size, rot, poly) or None."""
-    a, b = np.asarray(a, float), np.asarray(b, float)
-    d = b - a
-    L = float(np.hypot(*d))
-    if L < 1e-9:
-        return None
-    t = d / L
-    n = side * np.array([-t[1], t[0]])
-    rot = _readable_angle(math.degrees(math.atan2(t[1], t[0])))
     for size in sizes:
-        x0, y0, x1, y1 = text_extents(text, size)
-        w, h = x1 - x0, y1 - y0
-        for s in _positions(L, w / 2 + 0.7, fracs):
-            for off in offsets:
-                c = a + t * s + n * (off + h / 2 + LABEL_PAD)
-                ax_, ay_ = anchor_for_center(text, size, c[0], c[1], rot)
-                poly = _box_poly(text, size, ax_, ay_, rot)
-                if scene.free(poly, region, soft) and (accept is None or accept(poly, (ax_, ay_))):
-                    return ax_, ay_, size, rot, poly
+        for spot in _beside_spots(scene, (region, text, a, b, side, size, fracs, offsets, soft)):
+            if not scene.hits_placed(spot[4]) and (accept is None or accept(spot[4], spot[:2])):
+                return spot
     return None
 
 
@@ -426,10 +629,9 @@ def _reach(win, sx, sy, rays=VIS_RAYS):
     hgt, wid = win.shape
     n = int(math.ceil(math.hypot(max(sx, wid - sx), max(sy, hgt - sy)) / 16.0)) * 16
     DX, DY, st = _ray_table(n, rays)
-    X, Y = DX + int(sx), DY + int(sy)
-    inside = (X >= 0) & (X < wid) & (Y >= 0) & (Y < hgt)
-    hit = np.ones(X.shape, bool)
-    hit[inside] = win[Y[inside], X[inside]]
+    # one blocked cell all around the window stands for everything outside it
+    X, Y = np.clip(DX + (int(sx) + 1), 0, wid + 1), np.clip(DY + (int(sy) + 1), 0, hgt + 1)
+    hit = np.pad(win, 1, constant_values=True).ravel()[Y * (wid + 2) + X]
     first = hit.argmax(1)
     return np.where(hit.any(1), st[first] - 1.0, st[-1])
 
@@ -444,8 +646,7 @@ def _leader_ok(scene, region_all, soft, start, poly):
     ld = LineString([(start[0], start[1]), (q.x, q.y)])
     if ld.length < 0.6 or not region_all.contains(ld):
         return None
-    pr = scene.prep_all_thin if soft else scene.prep_hard_thin
-    if pr is not None and pr.intersects(ld.buffer(LEADER_HALF)):
+    if scene.leader_blocked([ld.buffer(LEADER_HALF)], soft)[0]:
         return None
     if scene.hits_placed(ld):
         return None
@@ -468,17 +669,22 @@ def _exact_prefilter(scene, raw, soft, start, cx, cy, hx, hy):
     ok = np.hypot(qx - start[0], qy - start[1]) >= 0.6
     if not ok.any():
         return ok
-    seg = np.stack([np.stack([np.full_like(qx, start[0]), np.full_like(qy, start[1])], 1), np.stack([qx, qy], 1)], 1)
-    lines = shapely.linestrings(seg)
-    ok &= shapely.contains(raw, lines)
-    thin = scene.thin_geom(soft)
-    if thin is not None:
-        ok &= ~shapely.dwithin(thin, lines, LEADER_HALF)
-    boxes = shapely.box(cx - hx, cy - hy, cx + hx, cy + hy)
-    ok &= shapely.contains(raw, boxes)
-    lines_pad = scene.vec["all" if soft else "hard"]
-    if lines_pad is not None:
-        ok &= ~shapely.intersects(lines_pad, boxes)
+    k = np.nonzero(ok)[0]                          # cheapest tests first, each on what the last one left
+    boxes = shapely.box(cx[k] - hx, cy[k] - hy, cx[k] + hx, cy[k] + hy)
+    m = shapely.contains(raw, boxes)
+    k, boxes = k[m], boxes[m]
+    lines_pad = scene.lines_geom(soft)
+    if lines_pad is not None and len(k):
+        k = k[~shapely.intersects(lines_pad, boxes)]
+    if len(k):
+        lines = shapely.linestrings(np.stack([np.broadcast_to(np.asarray(start, float), (len(k), 2)),
+                                              np.stack([qx[k], qy[k]], 1)], 1))
+        m = shapely.contains(raw, lines)
+        k, lines = k[m], lines[m]
+        if len(k):
+            k = k[~scene.leader_blocked(lines, soft, LEADER_HALF)]
+    ok[:] = False
+    ok[k] = True
     return ok
 
 
@@ -491,13 +697,19 @@ def _leader_start(scene, raw, soft, e, n):
     0.8 mm deep. None if no such point lies on the island."""
     if raw is None:
         return e + n * 0.5
+    key = id(raw), soft, *e.tolist(), *n.tolist()
+    if key not in scene.starts:
+        scene.starts[key] = _find_leader_start(scene, raw, soft, e, n)
+    return scene.starts[key]
+
+
+def _find_leader_start(scene, raw, soft, e, n):
     import shapely
     t = np.array([n[1], -n[0]])
     cands = np.array([e + (n * c + t * sn) * off for c, sn in _START_DIRS for off in (0.5, 0.8)])
     pts = shapely.points(cands)
     inside = shapely.contains(raw, pts)
-    thin = scene.thin_geom(soft)
-    clear = ~shapely.dwithin(thin, pts, LEADER_HALF + 0.02) if thin is not None else np.ones(len(cands), bool)
+    clear = ~scene.leader_blocked(pts, soft, LEADER_HALF + 0.02)
     good = np.nonzero(inside & clear)[0]
     if not inside.any():
         return None
@@ -636,7 +848,7 @@ def _place_leader_final(scene, text, a, b, region_all, raw, outside, size=None, 
     import shapely
     size = size or PAIR_TINY
     thin = scene.thin_geom(False)
-    if raw is None or scene.vec["hard"] is None or thin is None:
+    if raw is None or scene.lines_geom(False) is None or thin is None:
         return None
     a, b = np.asarray(a, float), np.asarray(b, float)
     d = b - a
@@ -658,7 +870,7 @@ def _place_leader_final(scene, text, a, b, region_all, raw, outside, size=None, 
     ex0, ey0, ex1, ey1 = text_extents(text, size)
     hh = (ey1 - ey0) / 2 + LABEL_PAD
     C = np.stack([(xs + c0 + 0.5) * r, (ys + r0 + 0.5) * r], 1)
-    ok = shapely.contains(raw, shapely.points(C)) & ~shapely.dwithin(scene.vec["hard"], shapely.points(C), hh)
+    ok = shapely.contains(raw, shapely.points(C)) & ~shapely.dwithin(scene.lines_geom(False), shapely.points(C), hh)
     C = C[ok]
     if not len(C):
         return None
@@ -722,10 +934,10 @@ def _place_leader_final(scene, text, a, b, region_all, raw, outside, size=None, 
         c, sn = math.cos(math.radians(rot)), math.sin(math.radians(rot))
         Rm = np.array([[c, -sn], [sn, c]])
         polys = shapely.polygons(C[:, None, :] + (rel @ Rm.T)[None, :, :])
-        okb = shapely.contains(raw, polys) & ~shapely.intersects(scene.vec["hard"], polys)
-        if taken is not None:
-            okb &= ~shapely.intersects(taken, polys)
-        idx = np.nonzero(okb)[0]
+        idx = np.nonzero(shapely.contains(raw, polys))[0]
+        for g in (scene.lines_geom(False), taken):
+            if g is not None and len(idx):
+                idx = idx[~shapely.intersects(g, polys[idx])]
         if not len(idx):
             continue
         Ck = C[idx]
@@ -741,9 +953,11 @@ def _place_leader_final(scene, text, a, b, region_all, raw, outside, size=None, 
             if not len(cand):
                 continue
             lines = shapely.linestrings(np.stack([np.broadcast_to(s_, (len(cand), 2)), q[cand]], 1))
-            v = shapely.contains(raw, lines) & ~shapely.dwithin(thin, lines, LEADER_HALF)
-            if taken is not None:
-                v &= ~shapely.intersects(taken, lines)
+            v = np.nonzero(shapely.contains(raw, lines))[0]
+            if len(v):
+                v = v[~shapely.dwithin(thin, lines[v], LEADER_HALF)]
+            if taken is not None and len(v):
+                v = v[~shapely.intersects(taken, lines[v])]
             for j in cand[v][np.argsort(ln[cand[v]], kind="stable")][:5]:
                 ax_, ay_ = anchor_for_center(text, size, Ck[j, 0], Ck[j, 1], rot)
                 poly = _box_poly(text, size, ax_, ay_, rot)
@@ -858,18 +1072,39 @@ def _grow_pair_labels(scene, chosen, crowded, regions_for):
     longer needed).
     """
     order = sorted(chosen, key=lambda c: (c["second"], -c["item"][0], c["item"][1]["id"]))
-    for c in order:
-        res, item = c["res"], c["item"]
-        length, p, i, isl, a, b = item
-        method = res["method"]
-        text = p["id"]
-        if method.startswith("leader"):
+
+    def sizes_above(c):
+        if c["res"]["method"].startswith("leader"):
             steps = LEADER_SIZES
-        elif crowded or length < 6.0:
+        elif crowded or c["item"][0] < 6.0:
             steps = PAIR_SMALL
         else:
             steps = PAIR_SIZES + PAIR_SMALL
-        bigger = sorted(sz for sz in set(steps) if sz > res["size"] + 1e-9)
+        return sorted(sz for sz in set(steps) if sz > c["res"]["size"] + 1e-9)
+
+    def request(c, size):
+        (_, p, _, _, a, b), res = c["item"], c["res"]
+        face, flap, _ = regions_for(c["item"])
+        on_flap = res["method"].startswith("flap")
+        return (flap if on_flap else face, p["id"], a, b, -1 if on_flap else +1, size, PAIR_FRACS,
+                FLAP_OFFSETS if on_flap else BESIDE_OFFSETS, res["soft"])
+
+    # the sizes the loop below will most likely try, for every label at once: the largest, then upwards
+    # as long as the previous one has a spot
+    wave = [(c, sz[-1:] + sz[:-1]) for c in order if not c["res"]["method"].startswith("leader")
+            for sz in [sizes_above(c)] if sz]
+    k = 0
+    while wave:
+        _fill_beside(scene, [request(c, sz[k]) for c, sz in wave])
+        wave = [(c, sz) for c, sz in wave if k + 1 < len(sz)
+                and (k == 0) != any(scene.beside[_beside_key(*request(c, sz[k]))])]
+        k += 1
+    for c in order:
+        res, item = c["res"], c["item"]
+        _, p, i, isl, a, b = item
+        method = res["method"]
+        text = p["id"]
+        bigger = sizes_above(c)
         if not bigger:
             continue
         scene.remove_boxes([res["poly"]] + ([c["leader_box"]] if c.get("leader_box") is not None else []))
@@ -896,7 +1131,7 @@ def _grow_pair_labels(scene, chosen, crowded, regions_for):
                         new = dict(res, x=ax_, y=ay_, size=size, poly=poly, leader=_leader_path(e, s_, q))
                         break
             elif region is not None:
-                offs = FLAP_OFFSETS if on_flap else (LABEL_GAP, 1.8, 3.2)
+                offs = FLAP_OFFSETS if on_flap else BESIDE_OFFSETS
                 r = _place_beside_edge(scene, region, text, a, b, -1 if on_flap else +1, (size,), PAIR_FRACS,
                                        offsets=offs, soft=res["soft"], accept=c["accept"])
                 if r:
@@ -1030,6 +1265,15 @@ def _place_pair_labels(scene, todo, prepared_regions, flap_polys, region_all, cr
         return _place_pair_label(scene, p["id"], a, b, face, flap, lambda isl=isl: region_all(isl), stage,
                                  accepts[(p["id"], i)], far, budget)
 
+    wanted = []
+    for item in todo:
+        _, p, i, _, a, b = item
+        face, flap, _ = regions_for(item)
+        wanted.append([(face, p["id"], a, b, +1, PAIR_MIN, PAIR_FRACS, BESIDE_OFFSETS, True)])
+        if flap is not None:
+            wanted[-1].append((flap, p["id"], a, b, -1, PAIR_MIN, PAIR_FRACS, FLAP_OFFSETS, True))
+    scene.freeze_placed()
+    _fill_first_beside(scene, wanted)
     base = (len(scene.placed), scene.occ.copy())
     budget = {"far": FAR_BUDGET}
 
@@ -1138,9 +1382,9 @@ def _place_island_label(scene, region, text):
 
 
 def _place_island_label_in(scene, region, text, soft):
-    from shapely.geometry import Point
     from shapely.ops import polylabel
-    obst = scene.obstacles if soft else scene.obstacles_hard
+    from shapely.prepared import prep
+    obst = scene.lines_geom(soft)
     free = region.difference(obst) if obst is not None else region
     pieces = [g for g in getattr(free, "geoms", [free]) if g.geom_type == "Polygon" and g.area > 1.0]
     scored = []
@@ -1151,21 +1395,30 @@ def _place_island_label_in(scene, region, text, soft):
             continue
         scored.append((g.boundary.distance(p), p, g))
     scored.sort(key=lambda r: -r[0])
+    scored = [(dist, pole, prep(g)) for dist, pole, g in scored[:4]]
+    grids: dict = {}
+
+    def grid(k):
+        """The pole, then the 400 grid points nearest to it."""
+        if k not in grids:
+            _, pole, g = scored[k]
+            x0, y0, x1, y1 = g.context.bounds
+            step = max(1.5, max(x1 - x0, y1 - y0) / 30)
+            gx, gy = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
+            gx, gy = gx.ravel(), gy.ravel()
+            # float_power, not **: arrays square by multiplying, scalars call pow, and the last bit decides ties
+            near = np.argsort(np.float_power(gx - pole.x, 2.0) + np.float_power(gy - pole.y, 2.0), kind="stable")[:400]
+            grids[k] = np.append(pole.x, gx[near]), np.append(pole.y, gy[near])
+        return grids[k]
+
     for size in ISLAND_SIZES:
         for rot in (0.0, 90.0):
-            for dist, pole, g in scored[:4]:
-                cands = [(pole.x, pole.y)]
-                if dist < size * 0.8:
-                    x0, y0, x1, y1 = g.bounds
-                    step = max(1.5, max(x1 - x0, y1 - y0) / 30)
-                    gx, gy = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
-                    pts = sorted(zip(gx.ravel(), gy.ravel()), key=lambda q: (q[0] - pole.x) ** 2 + (q[1] - pole.y) ** 2)
-                    cands += pts[:400]
-                for cx, cy in cands:
-                    ax_, ay_ = anchor_for_center(text, size, cx, cy, rot)
-                    poly = _box_poly(text, size, ax_, ay_, rot)
-                    if scene.free(poly, g, soft):
-                        return ax_, ay_, size, rot, poly
+            for i, (dist, pole, g) in enumerate(scored):
+                cx, cy = grid(i) if dist < size * 0.8 else (np.array([pole.x]), np.array([pole.y]))
+                X, Y, polys = _boxes_at(text, size, cx, cy, rot)
+                for k in scene.clear_of_lines(polys, g, soft):
+                    if not scene.hits_placed(polys[k]):
+                        return float(X[k]), float(Y[k]), size, rot, polys[k]
     return None
 
 
@@ -1295,9 +1548,8 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
     scene = _Scene()
     furniture_given = furniture is not None    # a printed sheet, not the unfold preview
     furniture = furniture or []
-    for ln in lines + [f for f in furniture if f["type"] == "line"]:
-        scene.add_line(ln["a"], ln["b"], ln["width_mm"], soft=ln["role"] in ("mountain", "valley"))
-    scene.seal()
+    scene.add_lines([(ln["a"], ln["b"], ln["width_mm"], ln["role"] in ("mountain", "valley"))
+                     for ln in lines + [f for f in furniture if f["type"] == "line"]])
     scene.init_raster(W, H)
     for f in furniture:
         if f["type"] == "text":
@@ -1355,11 +1607,15 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
                                 thorough=furniture_given)
 
     if edge_labels:
-        for e in unfold["edges"]:
-            if e["kind"] == "boundary" or not e["sides"]:
-                continue
-            if e["kind"] == "fold" and not (e["visible"] and e["fold"] in ("mountain", "valley")):
-                continue
+        named = [e for e in unfold["edges"] if e["kind"] != "boundary" and e["sides"]
+                 and (e["kind"] != "fold" or (e["visible"] and e["fold"] in ("mountain", "valley")))]
+        chains = [[(prepared_regions[s["island"]], e["id"], at(s["island"], s["a"]), at(s["island"], s["b"]),
+                    side, size, EDGE_FRACS, EDGE_OFFSETS, True)
+                   for s in (e["sides"][:1] if e["kind"] == "fold" else e["sides"]) if s["island"] in xf
+                   for side in ((+1, -1) if e["kind"] == "fold" else (+1,)) for size in EDGE_SIZES] for e in named]
+        scene.freeze_placed()
+        _fill_first_beside(scene, [c for c in chains if c])
+        for e in named:
             done = False
             for s in e["sides"]:
                 if s["island"] not in xf:
@@ -1367,7 +1623,7 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
                 a, b = at(s["island"], s["a"]), at(s["island"], s["b"])
                 for side in ((+1, -1) if e["kind"] == "fold" else (+1,)):
                     res = _place_beside_edge(scene, prepared_regions[s["island"]], e["id"], a, b, side, EDGE_SIZES,
-                                             (0.25, 0.75, 0.5, 0.12, 0.88), offsets=(LABEL_GAP, 1.8))
+                                             EDGE_FRACS, offsets=EDGE_OFFSETS)
                     if res:
                         x, y, size, rot, poly = res
                         scene.add_box(poly)
@@ -1401,6 +1657,31 @@ def page_primitives(unfold: dict, layout: dict, page_number: int, name: str | No
                     edge_labels: bool = True) -> list[dict]:
     """Drawing primitives of one sheet in page mm, y up (see module docstring)."""
     return build_page(unfold, layout, page_number, name, edge_labels)[0]
+
+
+def halo_primitives(prims: list[dict]) -> tuple[list[dict], list[dict]]:
+    """What keeps the line work legible on artwork: (white lines, texts to outline in white), to be drawn
+    between the artwork and the line work.
+
+    Folds and leaders get a rim on both sides, with the dashes of the line itself. A cut line gets it only on
+    its outer side (right of a->b), so nothing white is left on the piece once it is cut out (unless another
+    cut side lies flush against it).
+    """
+    lines = []
+    for p in prims:
+        if p["type"] != "line":
+            continue
+        if p["role"] in ("mountain", "valley", "leader") or p.get("hint"):
+            lines.append(dict(p, role="halo", width_mm=p["width_mm"] + 2 * HALO_MM))
+        elif p["role"] == "cut":
+            (ax, ay), (bx, by) = p["a"], p["b"]
+            L = math.hypot(bx - ax, by - ay)
+            if L < 1e-9:
+                continue
+            off = p["width_mm"] / 2 + HALO_MM / 2
+            ox, oy = (by - ay) / L * off, (ax - bx) / L * off
+            lines.append(dict(p, role="halo", width_mm=HALO_MM, a=[ax + ox, ay + oy], b=[bx + ox, by + oy]))
+    return lines, [p for p in prims if p["type"] == "text" and p["role"] in HALO_TEXTS]
 
 
 def _island_points(isl: dict):
@@ -1442,9 +1723,38 @@ def unpacked_layout(unfold: dict, gap: float = 10.0) -> tuple[list[dict], float,
 # PNG drawing
 # --------------------------------------------------------------------------
 
+def _save_png(path: Path, pixels, dpi: float, meta: dict | None) -> None:
+    import os
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    info = PngInfo()
+    for k, v in (meta or {}).items():
+        info.add_text(k, v)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("." + path.name + ".tmp.png")
+    try:
+        Image.fromarray(pixels).save(tmp, format="PNG", compress_level=1, pnginfo=info, dpi=(dpi, dpi))
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _in_thread(fn, *args):
+    """Start ``fn(*args)`` in a thread; the returned function waits for it and gives its result or exception."""
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(1)
+    job = pool.submit(fn, *args)
+    pool.shutdown(wait=False)
+    return job.result
+
+
 def draw_png(prims: list[dict], path: Path, W: float, H: float, *, dpi: float = PREVIEW_DPI,
              paper: bool = True, margin: float | None = None, grid: bool = True,
-             meta: dict | None = None) -> tuple[int, int]:
+             meta: dict | None = None, jobs: list | None = None, artwork=None) -> tuple[int, int]:
+    """Draw ``prims`` to a PNG. ``artwork``: RGBA image of exactly the size of the PNG, put over the flap fill
+    and under the line work. With ``jobs`` the encoding (zlib, no GIL) runs in a thread that is appended to
+    the list as a function to call for its result; the file is complete once that returns."""
     import matplotlib
     import matplotlib.patches
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -1482,6 +1792,21 @@ def draw_png(prims: list[dict], path: Path, W: float, H: float, *, dpi: float = 
         if polys:
             ax.add_collection(PolyCollection(polys, facecolors=LINE_STYLES["flap"].get("fill_color", "#d9ead3"),
                                              edgecolors="none", zorder=3))
+        if artwork is not None:
+            from matplotlib.image import AxesImage
+            im = AxesImage(ax, extent=(0, nx * 25.4 / dpi, 0, ny * 25.4 / dpi), origin="upper",
+                           interpolation="nearest", zorder=3.2)
+            im.set_data(np.asarray(artwork))
+            ax.add_image(im)
+            rims, texts = halo_primitives(prims)
+            for p in rims:
+                ls = (0, tuple(d * pt for d in p["dash"])) if p["dash"] else "solid"
+                ax.add_collection(LineCollection([[p["a"], p["b"]]], colors="white", linewidths=p["width_mm"] * pt,
+                                                 linestyles=[ls], capstyle="butt", zorder=3.4))
+            outlines = [text_path(p["text"], p["size_mm"], p["x"], p["y"], p["rotation_deg"]) for p in texts]
+            ax.add_collection(PathCollection([q for q in outlines if q is not None], facecolors="white",
+                                             edgecolors="white", linewidths=2 * TEXT_HALO_MM * pt,
+                                             joinstyle="round", zorder=3.6))
         groups: dict[tuple, list] = {}
         for p in prims:
             if p["type"] == "line":
@@ -1499,18 +1824,12 @@ def draw_png(prims: list[dict], path: Path, W: float, H: float, *, dpi: float = 
                     by_color.setdefault(TEXT_COLORS.get(p["role"], "#000000"), []).append(q)
         for col, paths_ in by_color.items():
             ax.add_collection(PathCollection(paths_, facecolors=col, edgecolors="none", zorder=6))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name("." + path.name + ".tmp.png")
-        pil_kwargs: dict = {"compress_level": 1}
-        if meta:
-            from PIL.PngImagePlugin import PngInfo
-            info = PngInfo()
-            for k, v in meta.items():
-                info.add_text(k, v)
-            pil_kwargs["pnginfo"] = info
-        fig.savefig(tmp, dpi=dpi, facecolor="white", format="png", pil_kwargs=pil_kwargs)
-    import os
-    os.replace(tmp, path)
+        fig.canvas.draw()
+        pixels = np.asarray(fig.canvas.buffer_rgba()).copy()
+    if jobs is None:
+        _save_png(path, pixels, dpi, meta)
+    else:
+        jobs.append(_in_thread(_save_png, path, pixels, dpi, meta))
     return nx, ny
 
 
@@ -1525,6 +1844,36 @@ def _fresh_layout(paths, unfold) -> tuple[dict | None, str | None]:
     if layout.get("unfold_hash") != common.file_hash(paths.unfold) or layout.get("mesh_hash") != unfold.get("mesh_hash"):
         return layout, "stale"
     return layout, None
+
+
+class _Artwork:
+    """The artwork settings and source of one run."""
+
+    def __init__(self, paths, dpi: int, bleed_mm: float):
+        import artwork
+        self._module = artwork
+        self.source = artwork.Source(paths)
+        self.dpi, self.bleed_mm = dpi, bleed_mm
+        self.key = [_file_key(artwork.__file__), dpi, bleed_mm, self.source.hash]
+
+    def page(self, unfold: dict, layout: dict, number: int, dpi: float):
+        """(image or None, warnings) of one sheet."""
+        return self._module.page_artwork_report(self.source, unfold, layout, number, dpi, self.bleed_mm)
+
+
+def _artwork_source(paths, warnings: list[dict]) -> _Artwork | None:
+    """The artwork to preview, None when it is off. Without usable UVs: line work only and a NO_UV warning."""
+    import artwork
+    active = artwork.active_settings(common.load_state(paths))
+    if active is None:
+        return None
+    try:
+        return _Artwork(paths, *active)
+    except UnfoldError as err:
+        if err.code != "NO_UV":
+            raise
+        warnings.append(warn("NO_UV", f"{err.message} The preview shows line work only.", **err.details))
+        return None
 
 
 def label_report(unfold: dict, layout: dict, page: int, prims: list[dict]) -> dict:
@@ -1555,6 +1904,11 @@ def _code_key() -> str:
     h = hashlib.sha256(Path(__file__).read_bytes())
     h.update(matplotlib.__version__.encode())
     return h.hexdigest()
+
+
+def _file_key(path) -> str:
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def _content_key(code: str, *parts) -> str:
@@ -1599,6 +1953,7 @@ def run(name: str, which: str = "auto") -> dict:
     warnings: list[dict] = []
     files: list[str] = []
     summary: dict = {}
+    jobs: list = []           # PNGs still being written
 
     if which in ("auto", "unfold"):
         stale = paths.normalized.is_file() and unfold.get("mesh_hash") not in (None, common.file_hash(paths.normalized))
@@ -1611,7 +1966,8 @@ def run(name: str, which: str = "auto") -> dict:
             hit = _cached(paths.unfold_preview, key)
             if hit is None:
                 prims, w = _build(unfold, pls, W=W, H=H, furniture=None, edge_labels=True)
-                draw_png(prims, paths.unfold_preview, W, H, dpi=dpi, paper=False, grid=True, meta=_meta(key, w))
+                draw_png(prims, paths.unfold_preview, W, H, dpi=dpi, paper=False, grid=True, meta=_meta(key, w),
+                         jobs=jobs)
             else:
                 w = hit[0]
             nx, ny = max(1, round(W * dpi / 25.4)), max(1, round(H * dpi / 25.4))
@@ -1633,6 +1989,8 @@ def run(name: str, which: str = "auto") -> dict:
             n_pages = len(layout["pages"])
             summary["pages"] = n_pages
             per_page: dict = {}
+            art = _artwork_source(paths, warnings)
+            missing: list[dict] = []
             for pg in layout["pages"]:
                 n = pg["number"]
                 on_page = {pl["island"] for pl in layout["placements"] if pl["page"] == n}
@@ -1641,18 +1999,28 @@ def run(name: str, which: str = "auto") -> dict:
                     [pl for pl in layout["placements"] if pl["page"] == n],
                     [i for i in unfold["islands"] if i["id"] in on_page],
                     [e for e in unfold["edges"] if any(sd["island"] in on_page for sd in e["sides"])],
-                    [q for q in unfold["pairs"] if any(sd["island"] in on_page for sd in q["sides"])])
+                    [q for q in unfold["pairs"] if any(sd["island"] in on_page for sd in q["sides"])],
+                    *([] if art is None else ["artwork", art.key, layout.get("padding_mm")]))
                 hit = _cached(paths.page_png(n), key)
                 if hit is None or hit[1] is None:
                     prims, w = build_page(unfold, layout, n, name)
                     rep = label_report(unfold, layout, n, prims)
+                    image = None
+                    if art is not None:
+                        image, extra = art.page(unfold, layout, n, PREVIEW_DPI)
+                        w = w + extra
                     draw_png(prims, paths.page_png(n), W, H, margin=float(layout.get("margin_mm", 10.0)),
-                             meta=_meta(key, w, rep))
+                             meta=_meta(key, w, rep), jobs=jobs, artwork=image)
                 else:
                     w, rep = hit
                 per_page[n] = rep
-                warnings += w
+                for one in w:                      # a missing image concerns every sheet: report it once
+                    if one["code"] != "TEXTURE_MISSING":
+                        warnings.append(one)
+                    elif one not in missing:
+                        missing.append(one)
                 files.append(paths.rel(paths.page_png(n)))
+            warnings += missing
             for old in paths.work.glob("page_*.png"):
                 try:
                     k = int(old.stem.split("_")[1])
@@ -1663,6 +2031,8 @@ def run(name: str, which: str = "auto") -> dict:
             files.append(write_labels(paths, layout, per_page))
             summary["pair_sides_unlabeled"] = sum(1 for r in per_page.values() for q in r["pairs"].values()
                                                   for ok, on in zip(q["sides"], q["on_page"]) if on and not ok)
+    for finish in jobs:
+        finish()
     if not files:
         raise UnfoldError("NOTHING_TO_RENDER", "Nothing to render: run /unfold and /pack first.", {})
     summary["labels_omitted"] = sum(1 for w in warnings if w["code"] == "LABEL_OMITTED")

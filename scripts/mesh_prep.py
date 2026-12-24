@@ -2,7 +2,8 @@
 
 Usage:
     .venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y]
-                                          [--decimate N] [--blender PATH]
+                                          [--decimate N] [--decimator builtin|blender]
+                                          [--blender PATH] [--drop-uv]
 
 Pipeline (see docs/CONTRACT.md sections 1, 2, 5):
 
@@ -13,7 +14,8 @@ Pipeline (see docs/CONTRACT.md sections 1, 2, 5):
    duplicate faces, split T-junctions;
 3. make the winding consistent per patch, outward per closed shell (a shell
    nested inside another one is kept as a cavity), best guess for open patches;
-4. optional ``--decimate N`` through Blender in background mode, then cleaned again;
+4. optional ``--decimate N``, then cleaned again: built in (scripts/decimate.py, keeps UVs
+   and materials) or, on request, through Blender in background mode (drops them);
 5. write normalized.obj, uv_source.json (if the input had UVs), mesh_report.json
    and preview_3d.png.
 
@@ -23,16 +25,20 @@ from __future__ import annotations
 
 import argparse
 import glob
+import io
 import json
 import math
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote
 
 import numpy as np
 
@@ -50,6 +56,7 @@ LEVELS = (("easy", 40), ("medium", 200), ("hard", 600))
 RECOMMENDED_MAX_FACES = 600
 FEATURE_DEG = 10.0            # preview: edges sharper than this are drawn dark
 BLENDER_TIMEOUT_S = 900
+DECIMATORS = ("builtin", "blender")
 
 
 # ==========================================================================
@@ -161,7 +168,54 @@ def _triangulate_polygon(P: np.ndarray) -> list[tuple[int, int, int]]:
 # OBJ
 # --------------------------------------------------------------------------
 
+# Texture map options of the MTL format -> how many values follow (at most)
+_MAP_OPTIONS = {"-blendu": 1, "-blendv": 1, "-cc": 1, "-clamp": 1, "-imfchan": 1, "-type": 1, "-texres": 1,
+                "-bm": 1, "-boost": 1, "-mm": 2, "-o": 3, "-s": 3, "-t": 3}
+
+
+def _clean_ref(text: str) -> str:
+    """File name as written in an .obj/.mtl -> relative path (same rules as project.py new)."""
+    return text.strip().strip('"').strip().replace("\\", "/")
+
+
+def _map_name(text: str) -> str:
+    """File name of a ``map_*`` statement without its options; it may contain spaces."""
+    rest = text.strip()
+    while rest.startswith("-"):
+        opt, _, tail = rest.partition(" ")
+        count = _MAP_OPTIONS.get(opt.lower())
+        if count is None or not tail.strip():
+            break
+        rest = tail.strip()
+        for k in range(count):
+            word, _, tail = rest.partition(" ")
+            if not tail.strip():
+                break
+            if count > 1 and k:              # -mm, -o, -s, -t: the later numbers are optional
+                try:
+                    float(word)
+                except ValueError:
+                    break
+            rest = tail.strip()
+    return _clean_ref(rest)
+
+
+def _find_map(folder: Path, text: str) -> Path | None:
+    """The existing file a ``map_*`` statement means: the longest ending of the line that is a file.
+
+    That covers names with spaces, any options before the name, and both guesses of
+    ``project.py new`` (the whole text, then the last word).
+    """
+    text = text.strip()
+    for k in [0] + [m.end() for m in re.finditer(r"\s+", text)]:
+        ref = _clean_ref(text[k:])
+        if ref and (folder / ref).is_file():
+            return folder / ref
+    return None
+
+
 def _parse_mtl(path: Path) -> dict[str, dict]:
+    """Material name -> kd, d and ``map`` (text after ``map_Kd``: options and file name)."""
     out: dict[str, dict] = {}
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -184,7 +238,7 @@ def _parse_mtl(path: Path) -> dict[str, dict]:
                 elif key == "tr" and len(parts) >= 2:
                     cur["d"] = 1.0 - float(parts[1])
                 elif key == "map_kd" and len(parts) >= 2:
-                    cur["map"] = parts[-1].replace("\\", "/")
+                    cur["map"] = line.strip().split(None, 1)[1]
             except ValueError:
                 pass
     return out
@@ -267,7 +321,7 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
                 cur_mat = mat_index[name]
             elif tag == "mtllib":
                 for fn in s.split(None, 1)[1:]:
-                    cand = path.parent / fn.strip().replace("\\", "/")
+                    cand = path.parent / _clean_ref(fn)
                     if cand.is_file():
                         mtl_defs.update(_parse_mtl(cand))
         except (ValueError, IndexError) as exc:
@@ -303,17 +357,20 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
         d = mtl_defs.get(name)
         image = None
         color = None
+        missing = None
         if d:
             if d["kd"] is not None:
                 color = [float(d["kd"][0]), float(d["kd"][1]), float(d["kd"][2]), float(d["d"])]
             if d["map"]:
-                cand = (path.parent / d["map"])
-                if cand.is_file():
+                cand = _find_map(path.parent, d["map"])
+                if cand is not None:
                     try:
                         image = cand.resolve().relative_to(root.resolve()).as_posix()
                     except ValueError:
                         image = None
-        materials.append({"name": name, "image": image, "base_color": color})
+                else:
+                    missing = _map_name(d["map"])
+        materials.append({"name": name, "image": image, "base_color": color, "_missing": missing})
     return RawMesh(
         V, F, uv_arr, np.array(tri_m, dtype=np.int64), materials,
         has_uv=has_uv, has_material=saw_usemtl, source_up="z", notes=notes,
@@ -359,16 +416,135 @@ def _trimesh_visual(geom, faces):
     return corners, info
 
 
+# -- glTF data that trimesh drops -------------------------------------------
+#
+# trimesh always reads TEXCOORD_0, ignores KHR_texture_transform and integer UV encodings, and
+# rounds colours to 8 bits.  So the JSON is read here as well, and every primitive gets a custom
+# attribute "_UNFOLD_<mesh>_<primitive>" that points to the UV set its material uses: trimesh hands
+# custom attributes through unchanged, which ties each geometry to its primitive and its raw UVs.
+
+_GLTF_TAG = "_UNFOLD_"
+_GLB_MAGIC, _GLB_JSON = 0x46546C67, 0x4E4F534A
+
+
+def _read_gltf(path: Path, ext: str) -> tuple[dict, bytes] | None:
+    """(JSON document, GLB chunks after the JSON) or None if it cannot be read that way."""
+    try:
+        data = path.read_bytes()
+        rest = b""
+        if ext == ".glb":
+            magic, version, _total, size, kind = struct.unpack("<5I", data[:20])
+            if magic != _GLB_MAGIC or version != 2 or kind != _GLB_JSON:
+                return None
+            data, rest = data[20:20 + size], data[20 + size:]
+        doc = json.loads(data.decode("utf-8-sig"))
+        return (doc, rest) if isinstance(doc, dict) else None
+    except (OSError, ValueError, struct.error):
+        return None                  # trimesh reports what is wrong with the file
+
+
+def _gltf_material(doc: dict, prim: dict, folder: Path) -> dict | None:
+    """What the material of a primitive says about its base colour (None = no material)."""
+    index = prim.get("material")
+    if index is None:
+        return None
+    mat = doc["materials"][index]
+    pbr = mat.get("pbrMetallicRoughness") or {}
+    tex, factor = pbr.get("baseColorTexture"), pbr.get("baseColorFactor")
+    gloss = (mat.get("extensions") or {}).get("KHR_materials_pbrSpecularGlossiness")
+    if gloss is not None:            # trimesh uses it instead, and converts its colour
+        tex, factor = gloss.get("diffuseTexture"), None
+    out = {
+        "textured": tex is not None, "texcoord": 0, "transform": None, "missing": None, "base_color": None,
+        "alpha_mode": mat.get("alphaMode") if mat.get("alphaMode") in ("MASK", "BLEND") else "OPAQUE",
+        "alpha_cutoff": float(mat.get("alphaCutoff", 0.5)),
+    }
+    if factor is not None and len(factor) >= 3:
+        out["base_color"] = [float(x) for x in [*factor, 1.0][:4]]
+    if tex is not None:
+        tr = (tex.get("extensions") or {}).get("KHR_texture_transform") or {}
+        out["texcoord"] = int(tr.get("texCoord", tex.get("texCoord", 0)))
+        ox, oy = tr.get("offset", (0.0, 0.0))
+        sx, sy = tr.get("scale", (1.0, 1.0))
+        transform = (float(ox), float(oy), float(tr.get("rotation", 0.0)), float(sx), float(sy))
+        if transform != (0.0, 0.0, 0.0, 1.0, 1.0):
+            out["transform"] = transform
+        try:
+            texture = doc["textures"][tex["index"]]
+            webp = (texture.get("extensions") or {}).get("EXT_texture_webp") or {}
+            uri = doc["images"][webp.get("source", texture.get("source"))].get("uri")
+            if uri and not uri.startswith("data:") and not (folder / unquote(uri)).is_file():
+                out["missing"] = unquote(uri)
+        except (KeyError, IndexError, TypeError, OSError):
+            pass                     # only used to word a warning
+    return out
+
+
+def _gltf_primitives(doc: dict, folder: Path) -> dict[str, dict]:
+    """Tag -> {"material": see _gltf_material, "uv": accessor of the UV set in use or None}.
+
+    Also adds the tag attributes to ``doc``.
+    """
+    out: dict[str, dict] = {}
+    for i, mesh in enumerate(doc.get("meshes", [])):
+        for k, prim in enumerate(mesh["primitives"]):
+            attributes = prim["attributes"]
+            if prim.get("mode", 4) not in (4, 5) or "POSITION" not in attributes:
+                continue             # not triangles
+            mat = _gltf_material(doc, prim, folder)
+            uv = attributes.get(f"TEXCOORD_{mat['texcoord'] if mat else 0}")
+            out[f"{_GLTF_TAG}{i}_{k}"] = {"material": mat, "uv": None if uv is None else doc["accessors"][uv]}
+            prim["attributes"] = {**attributes, f"{_GLTF_TAG}{i}_{k}": attributes["POSITION"] if uv is None else uv}
+    return out
+
+
+def _gltf_stream(doc: dict, rest: bytes, ext: str) -> io.BytesIO:
+    text = json.dumps(doc).encode("utf-8")
+    if ext == ".glb":
+        text += b" " * (-len(text) % 4)
+        text = struct.pack("<5I", _GLB_MAGIC, 2, 20 + len(text) + len(rest), len(text), _GLB_JSON) + text + rest
+    return io.BytesIO(text)
+
+
+def _gltf_uv(raw: np.ndarray, accessor: dict, transform: tuple | None) -> np.ndarray:
+    """UVs per vertex as the texture is really sampled, origin at the bottom left.
+
+    glTF UVs have their origin at the top left (v down), and KHR_texture_transform is defined
+    there: translation * rotation * scale.  A positive rotation turns the UVs counter-clockwise as
+    seen on the image, which with v down is u' = cu + sv, v' = -su + cv.  (The specification's text,
+    its worked example and the Khronos viewer agree on this; the sign in its GLSL snippet does not.)
+    """
+    uv = np.asarray(raw, dtype=np.float64).reshape(-1, 2)
+    if accessor.get("normalized"):
+        top = {5120: 127.0, 5121: 255.0, 5122: 32767.0, 5123: 65535.0}.get(accessor.get("componentType"), 1.0)
+        uv = np.maximum(uv / top, -1.0)
+    u, v = uv[:, 0], uv[:, 1]
+    if transform is not None:
+        ox, oy, angle, sx, sy = transform
+        c, s = math.cos(angle), math.sin(angle)
+        u, v = sx * u, sy * v
+        u, v = ox + c * u + s * v, oy - s * u + c * v
+    return np.stack([u, 1.0 - v], axis=1)
+
+
 def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
     trimesh = _import_trimesh()
+    is_gltf = ext in (".glb", ".gltf")
+    prims: dict[str, dict] = {}
     try:
-        loaded = trimesh.load(str(path), force="scene", process=False)
+        gltf = _read_gltf(path, ext) if is_gltf else None
+        if gltf is not None:
+            prims = _gltf_primitives(gltf[0], path.parent)
+            loaded = trimesh.load(_gltf_stream(*gltf, ext), file_type=ext[1:], force="scene", process=False,
+                                  resolver=trimesh.resolvers.FilePathResolver(str(path)))
+        else:
+            loaded = trimesh.load(str(path), force="scene", process=False)
     except Exception as exc:  # noqa: BLE001
         raise _err_unreadable(path, f"{type(exc).__name__}: {exc}") from None
 
     graph_items: list[tuple[str, np.ndarray, object]] = []
     try:
-        if ext in (".glb", ".gltf"):
+        if is_gltf:
             for node in sorted(loaded.graph.nodes_geometry):
                 T, gname = loaded.graph[node]
                 graph_items.append((node, np.asarray(T, dtype=np.float64), loaded.geometry[gname]))
@@ -384,6 +560,7 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
     has_mat = False
     mirrored = 0
     base = 0
+    no_set: dict[tuple[str, int], int] = {}      # (material, UV set that is missing) -> faces
     for _node, T, geom in graph_items:
         if not hasattr(geom, "faces") or not hasattr(geom, "vertices"):
             continue
@@ -392,6 +569,23 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
         if len(faces) == 0:
             continue
         uv, minfo = _trimesh_visual(geom, faces)
+        tag = next((k for k in geom.vertex_attributes if k in prims), None) if prims else None
+        gmat = prims[tag]["material"] if tag else None
+        if gmat is not None and minfo is not None:
+            minfo.update(alpha_mode=gmat["alpha_mode"], alpha_cutoff=gmat["alpha_cutoff"])
+            if gmat["base_color"] is not None:
+                minfo["base_color"] = gmat["base_color"]
+            if minfo["_pil"] is None:
+                minfo["_missing"] = gmat["missing"]
+            accessor, raw_uv = prims[tag]["uv"], geom.vertex_attributes[tag]
+            if accessor is None:
+                uv = None
+                if gmat["textured"]:
+                    key = (minfo["name"], gmat["texcoord"])
+                    no_set[key] = no_set.get(key, 0) + len(faces)
+            elif (gmat["texcoord"] or gmat["transform"] or accessor.get("componentType") != 5126) \
+                    and len(raw_uv) == len(verts):       # otherwise trimesh read exactly this
+                uv = _gltf_uv(raw_uv, accessor, gmat["transform"])[faces]
         verts = verts @ T[:3, :3].T + T[:3, 3]
         if np.linalg.det(T[:3, :3]) < 0:        # mirrored node: winding flips
             faces = faces[:, [0, 2, 1]]
@@ -419,7 +613,11 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
     notes = []
     if mirrored:
         notes.append(warn("MIRRORED_NODES", f"{mirrored} nodes have a mirroring transform; the corresponding faces were flipped."))
-    up = "y" if ext in (".glb", ".gltf") else "z"
+    for (mat_name, texcoord), count in no_set.items():
+        notes.append(warn("UV_SET_MISSING", f"Material {mat_name}: its texture uses UV set {texcoord} (TEXCOORD_{texcoord}), which {count} "
+                          "of its faces do not have; they are treated as faces without UVs.",
+                          material=mat_name, texcoord=texcoord))
+    up = "y" if is_gltf else "z"
     return RawMesh(
         V, F, np.concatenate(UVs) if has_uv else None, np.concatenate(Ms), materials,
         has_uv=has_uv, has_material=has_mat, source_up=up, notes=notes,
@@ -729,8 +927,12 @@ class Cleaned:
     info: dict
 
 
-def _clean(V, F, UV, MAT, eps_rel: float) -> Cleaned:
-    """Weld, drop degenerate/duplicate faces, split T-junctions, fix winding. Pure and deterministic."""
+def _clean(V, F, UV, MAT, eps_rel: float, keep_winding: bool = False) -> Cleaned:
+    """Weld, drop degenerate/duplicate faces, split T-junctions, fix winding. Pure and deterministic.
+
+    ``keep_winding``: the faces are already oriented (they come from an earlier cleaning), so only
+    report on the winding.  The best guess for an open patch can tip over when the patch gets coarser.
+    """
     used = np.unique(F)
     pts = V[used]
     diag = float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0)))
@@ -770,6 +972,8 @@ def _clean(V, F, UV, MAT, eps_rel: float) -> Cleaned:
     F4, UV4, MAT4, tj_verts, tj_edges = _split_tjunctions(V, F3, UV3, MAT3, eps)
 
     flip, oinfo = _orient(V, F4, diag)
+    if keep_winding:
+        flip[:] = False
     F5 = F4.copy()
     F5[flip] = F5[flip][:, [0, 2, 1]]
     UV5 = UV4
@@ -1177,6 +1381,41 @@ def _level_message(level: str, groups: int) -> str:
     return f"Complexity: {level} ({groups} non-coplanar face groups; recommended ≤ {RECOMMENDED_MAX_FACES})."
 
 
+def _embedded_png(mat: dict) -> bytes | None:
+    """PNG bytes of the image embedded in the source file, None if there is none or it is unreadable."""
+    if "_png" not in mat:
+        mat["_png"] = None
+        if mat.get("_pil") is not None and mat.get("image") is None:
+            try:
+                buf = io.BytesIO()
+                mat["_pil"].save(buf, format="PNG")
+                mat["_png"] = buf.getvalue()
+            except Exception:  # noqa: BLE001 - texture is optional
+                pass
+    return mat["_png"]
+
+
+def _flat_materials(raw: RawMesh) -> list[int]:
+    """Materials that get ``image: null`` in uv_source.json."""
+    return [k for k, mat in enumerate(raw.materials) if mat.get("image") is None and _embedded_png(mat) is None]
+
+
+def _uv_released_warning(raw: RawMesh, mat_idx: np.ndarray, flat: list[int], faces: int) -> dict:
+    """UV_RELEASED: the decimator gave up the UVs of the ``flat`` materials (and of faces without one)."""
+    present = set(mat_idx.tolist())
+    mats = [(k, raw.materials[k]) for k in flat if k in present]
+    names = list(dict.fromkeys(m.get("name") or f"material{k}" for k, m in mats))
+    msg = f"To reach the target, the UVs of {faces} faces were given up because no image uses them"
+    if names:
+        msg += f" (materials: {', '.join(names)}" + ("; and faces without a material)" if -1 in present else ")")
+    msg += "."
+    gone = list(dict.fromkeys(m["_missing"] for _, m in mats if m.get("_missing")))
+    if gone:
+        msg += (f" Image files that the model refers to were not found: {', '.join(gone)}. To keep these UVs, restore them "
+                "next to the original model and create the project again with /new-model.")
+    return warn("UV_RELEASED", msg, faces=faces, materials=names)
+
+
 def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_rel: str) -> bool:
     """Write work/uv_source.json; returns True if written (and extracts embedded images)."""
     UV = cl.UV
@@ -1189,23 +1428,23 @@ def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_re
     for k, mat in enumerate(raw.materials):
         entry = {"name": mat.get("name") or f"material{k}", "image": mat.get("image"),
                  "base_color": mat.get("base_color")}
-        pil = mat.get("_pil")
-        if pil is not None and entry["image"] is None:
+        png = _embedded_png(mat)
+        if png is not None:
             try:
                 paths.work.mkdir(parents=True, exist_ok=True)
                 img_path = paths.work / f"texture_{k}.png"
-                import io  # noqa: PLC0415
-
-                buf = io.BytesIO()
-                pil.save(buf, format="PNG")
-                common._atomic_write_bytes(img_path, buf.getvalue())
+                common._atomic_write_bytes(img_path, png)
                 entry["image"] = paths.rel(img_path)
             except Exception:  # noqa: BLE001 - texture is optional
                 entry["image"] = None
+        if "alpha_mode" in mat:
+            entry.update(alpha_mode=mat["alpha_mode"], alpha_cutoff=mat["alpha_cutoff"])
         mats.append(entry)
     mat_idx = cl.MAT.copy()
     if (mat_idx[ok] < 0).any():
         mats.append({"name": "default", "image": None, "base_color": None})
+        if source_rel.lower().endswith((".glb", ".gltf")):
+            mats[-1].update(alpha_mode="OPAQUE", alpha_cutoff=0.5)
         mat_idx[mat_idx < 0] = len(mats) - 1
     faces = [
         {"face": int(i), "material": int(mat_idx[i]), "uv": UV[i].tolist()}
@@ -1217,7 +1456,21 @@ def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_re
     return True
 
 
-def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
+def _pick_decimator(decimator: str | None, blender: str | None) -> str:
+    """Default is the built-in one; a Blender path alone means Blender."""
+    if decimator is None:
+        return "blender" if blender else "builtin"
+    if decimator not in DECIMATORS:
+        raise UnfoldError("BAD_DECIMATE", f"--decimator accepts only {' or '.join(DECIMATORS)}, got {decimator!r}.",
+                          {"decimator": decimator})
+    if blender and decimator == "builtin":
+        raise UnfoldError("BAD_DECIMATE", "--blender cannot be combined with --decimator builtin.",
+                          {"decimator": decimator, "blender": str(blender)})
+    return decimator
+
+
+def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator=None,
+        drop_uv=False) -> dict:
     paths = common.get_paths(name)
     state = common.load_state(paths)
     settings = state.get("settings") or {}
@@ -1237,7 +1490,11 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
         if isinstance(decimate, bool) or int(decimate) != decimate or decimate < 4:
             raise UnfoldError("BAD_DECIMATE", f"--decimate needs an integer ≥ 4 (target face count), got {decimate!r}.", {"decimate": decimate})
         decimate = int(decimate)
-    exe = find_blender(blender) if decimate is not None else None   # fail early
+    method = _pick_decimator(decimator, blender)
+    if drop_uv and (decimate is None or method != "builtin"):
+        raise UnfoldError("BAD_DECIMATE", "--drop-uv works only together with --decimate and the built-in decimator.",
+                          {"drop_uv": True, "decimate": decimate, "decimator": method})
+    exe = find_blender(blender) if decimate is not None and method == "blender" else None   # fail early
 
     src = _locate_source(paths, state)
     source_rel = paths.rel(src)
@@ -1254,21 +1511,61 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
     if decimate is not None:
         before = len(cl.F)
         if before <= decimate:
-            decimation = {"target": decimate, "faces_before": before, "faces_after": before, "applied": False,
-                          "blender": None, "blender_version": None}
+            decimation = {"method": method, "target": decimate, "faces_before": before, "faces_after": before,
+                          "applied": False, "released_uv_faces": 0, "blender": None, "blender_version": None}
             warnings.append(warn("DECIMATE_SKIPPED", f"The model has only {before} faces (≤ {decimate}); no decimation needed."))
         else:
-            V2, F2, binfo = _blender_decimate(cl.V, cl.F, decimate, exe)
-            cl2 = _clean(V2, F2, None, np.full(len(F2), -1, dtype=np.int64), eps_rel)
+            released = 0
+            lower = None                  # face count without UVs and materials, if that would help
+            if method == "blender":
+                V2, F2, binfo = _blender_decimate(cl.V, cl.F, decimate, exe)
+                UV2, MAT2 = None, np.full(len(F2), -1, dtype=np.int64)
+                uv_dropped = raw.has_uv
+            else:
+                from decimate import decimate as builtin_decimate  # noqa: PLC0415
+
+                # new faces stay well above the height that the second cleaning deletes
+                min_height = max(4 * eps_rel, 1e-9)
+                if drop_uv:
+                    V2, F2, UV2, MAT2, _ = builtin_decimate(cl.V, cl.F, None, None, decimate, min_height=min_height)
+                    uv_dropped = raw.has_uv or raw.has_material
+                else:
+                    flat = _flat_materials(raw)
+                    V2, F2, UV2, MAT2, dinfo = builtin_decimate(cl.V, cl.F, cl.UV, cl.MAT, decimate, flat,
+                                                                min_height=min_height)
+                    released = dinfo["released_uv_faces"]
+                    if dinfo["limited"]:
+                        n = len(builtin_decimate(cl.V, cl.F, None, None, decimate, min_height=min_height)[1])
+                        lower = n if n < len(F2) else None
+                binfo = {"blender": None, "blender_version": None}
+            cl2 = _clean(V2, F2, UV2, MAT2, eps_rel, keep_winding=method == "builtin")
             for k, v in cl2.fixes.items():
                 fixes[k] = fixes.get(k, 0) + v
-            uv_dropped = raw.has_uv
             cl = cl2
             oinfo = cl2.info
-            decimation = {"target": decimate, "faces_before": before, "faces_after": int(len(cl.F)), "applied": True,
+            if released:                  # the second cleaning may have changed the count
+                released = int(np.isin(cl.MAT, [-1, *flat]).sum())
+            decimation = {"method": method, "target": decimate, "faces_before": before, "faces_after": int(len(cl.F)),
+                          "applied": True, "released_uv_faces": released,
                           "blender": binfo["blender"], "blender_version": binfo["blender_version"]}
+            if released:
+                warnings.append(_uv_released_warning(raw, cl.MAT, flat, released))
             if uv_dropped:
-                warnings.append(warn("UV_DROPPED", "UV/materials dropped because Blender decimation changed the mesh."))
+                warnings.append(warn("UV_DROPPED", "UV/materials dropped as requested with --drop-uv." if drop_uv else
+                                     "UV/materials dropped because Blender decimation changed the mesh."))
+            if method == "builtin" and len(cl.F) > decimate:
+                hint = ""
+                if lower is not None:
+                    flags = (f" --up {up}" if explicit_up else "") + (
+                        f" --weld-epsilon {eps_rel:g}" if weld_epsilon is not None else "")
+                    hint = (f" UVs and materials are what blocks it: without them about {lower} faces are possible, "
+                            f"re-run: /prep {name} --decimate {decimate} --drop-uv{flags}.")
+                warnings.append(warn(
+                    "DECIMATE_LIMITED",
+                    f"Decimation stopped at {len(cl.F)} faces (target {decimate}): going further would change the topology, "
+                    "turn faces over or move an open border, material boundary or UV seam." + hint,
+                    target=decimate, faces=int(len(cl.F)),
+                ))
 
     V, F = cl.V, cl.F
     an = _analyze(V, F)
@@ -1388,10 +1685,19 @@ def _cli(argv: list[str]) -> dict:
                     help="vertex weld threshold, relative to the bbox diagonal (default from state.json, 1e-5)")
     ap.add_argument("--up", choices=["z", "y"], default=None,
                     help="up axis of the source file: glTF defaults to Y-up, everything else to Z-up; use --up z for a glTF that is really Z-up")
-    ap.add_argument("--decimate", type=int, default=None, metavar="N", help="decimate to about N faces with Blender")
-    ap.add_argument("--blender", default=None, metavar="PATH", help="path to Blender (found automatically by default)")
+    ap.add_argument("--decimate", type=int, default=None, metavar="N", help="decimate to at most N faces (keeps UVs and materials)")
+    ap.add_argument("--decimator", choices=DECIMATORS, default=None,
+                    help="builtin (default, no extra software) or blender (drops UVs and materials)")
+    ap.add_argument("--blender", default=None, metavar="PATH", help="path to Blender (found automatically by default); implies --decimator blender")
+    ap.add_argument("--drop-uv", action="store_true",
+                    help="discard UVs and materials before the built-in decimation, so that they cannot limit it")
     ns = ap.parse_args(argv)
-    return run(ns.name, weld_epsilon=ns.weld_epsilon, up=ns.up, decimate=ns.decimate, blender=ns.blender)
+    if ns.blender is not None and ns.decimator == "builtin":
+        ap.error("--blender cannot be combined with --decimator builtin")
+    if ns.drop_uv and (ns.decimate is None or ns.blender is not None or ns.decimator == "blender"):
+        ap.error("--drop-uv works only together with --decimate and the built-in decimator")
+    return run(ns.name, weld_epsilon=ns.weld_epsilon, up=ns.up, decimate=ns.decimate, blender=ns.blender,
+               decimator=ns.decimator, drop_uv=ns.drop_uv)
 
 
 main = common.cli(SCRIPT, _cli)

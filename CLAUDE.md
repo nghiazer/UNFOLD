@@ -20,14 +20,14 @@ Every change of user intent goes through an `/edit-*` command (i.e. `scripts/pro
 
 | Folder | Role |
 |---|---|
-| `scripts/` | Python: `common.py`, `mesh_prep.py`, `unfold.py`, `pack_layout.py`, `render_preview.py`, `export_print.py`, `project.py`, `sample_meshes.py` |
+| `scripts/` | Python: `common.py`, `mesh_prep.py`, `unfold.py`, `pack_layout.py`, `render_preview.py`, `export_print.py`, `project.py`, `decimate.py`, `artwork.py`, `sample_meshes.py` |
 | `projects/<name>/input/` | original 3D file, read-only |
 | `projects/<name>/state.json` | user intent: `settings` and `overrides`; only scripts write it |
 | `projects/<name>/work/` | intermediate products (`normalized.obj`, `mesh_report.json`, `unfold.json`, `layout.json`, PNGs); regenerable |
 | `projects/<name>/output/` | `pattern.pdf`, `pattern.svg`, `pattern_pNN.svg`, `assembly_guide.md` |
 | `.claude/commands/` | slash commands |
 | `.claude/agents/` | `mesh-inspector`, `unfolder-optimizer`, `print-qa`, `assembly-guide` |
-| `.claude/skills/` | `mesh-prep`, `unfold-engine`, `pack-export`, `uv-texture-roadmap` (design only, not implemented) |
+| `.claude/skills/` | `mesh-prep`, `unfold-engine`, `pack-export`, `artwork-print` |
 | `.claude/rules/` | geometry, print standards, token efficiency |
 | `tests/` | pytest; `tests/fixtures/` sample meshes |
 
@@ -54,12 +54,13 @@ Each script prints exactly one JSON object to stdout (`ok`, `summary`, `warnings
 ## Workflow from input/ to output/
 
 1. `/new-model <name> <path_3d>`: create the project, copy the file into `input/`.
-2. `/prep <name>`: normalise the mesh, report complexity (agent `mesh-inspector`).
+2. `/prep <name>`: normalise the mesh, report complexity (agent `mesh-inspector`). `--decimate N` reduces faces (built in, keeps UVs).
 3. `/unfold <name> [--height 150] [--flap-width 5] [--fold-threshold 3] [--seams auto|uv|material] [--reset]`: unfold, then look at `work/unfold_preview.png`. `--seams uv` cuts along UV seams and material boundaries (needs a source file with UVs; pieces are tidier when the UVs are split tidily); default is `auto`.
 4. Refine (repeat as needed, one change at a time):
    - `/edit-seam <name> <cut|join|auto> <edge_id>`
    - `/edit-flap <name> <flip|hide|show> <pair_id>`
    - `/edit-layout <name> <island_id> [--page N] [--rotate DEG] [--move X Y]`
+   - `/edit-artwork <name> <on|off> [--dpi N] [--bleed MM]`: print the model's texture (off by default; needs UVs; export again afterwards).
 5. `/pack <name> [--paper A4|Letter] [--margin 10]`: lay pieces out on pages, look at `work/page_NN.png`.
 6. `/qa <name>`: pre-print check (agent `print-qa`); fix each suggested command, then run QA again.
 7. `/export-pattern <name>`: export PDF/SVG, then agent `assembly-guide` writes `output/assembly_guide.md`.

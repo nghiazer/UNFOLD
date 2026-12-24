@@ -1,4 +1,4 @@
-"""Project management and QA: new / seam / flap / island / status / qa / show (contract section 9).
+"""Project management and QA: new / seam / flap / island / artwork / status / qa / show (contract section 9).
 
 Run:  .venv/bin/python scripts/project.py <command> …
 
@@ -39,6 +39,7 @@ SLASH = {
     "seam": "/edit-seam",
     "flap": "/edit-flap",
     "island": "/edit-layout",
+    "artwork": "/edit-artwork",
 }
 
 MESH_EXTENSIONS = {".obj", ".stl", ".glb", ".gltf", ".ply", ".off"}
@@ -47,12 +48,20 @@ MESH_EXTENSIONS = {".obj", ".stl", ".glb", ".gltf", ".ply", ".off"}
 NARROW_CORNER_DEG = 10.0
 SHORT_EDGE_MM = 3.0
 TINY_FLAP_MM = 3.0
+THIN_ISLAND_MM = 3.0          # mean width; an island below this and without its ID is too thin to build
+THIN_HEIGHT_RESERVE = 1.05    # suggested height aims a little past it: a longer strip may be cut in two
+ROOMIER_HEIGHT = 1.2          # height tried in suggestions that hope for more room around a flap
+QA_MAX_TRIALS = 8             # edits computed in memory per qa run (about 0.3 s each at 500 faces)
 LEN_TOL_MM = 1e-4
 COORD_TOL_MM = 1e-6
 ANGLE_TOL_DEG = 1e-3
 OVERLAP_DEPTH_TOL_MM = 1e-6   # interpenetration below this is float noise, not overlap
 QA_MAX_PER_CODE = 15
 SHOW_MAX_ITEMS = 200
+
+# Limits of the artwork settings (contract section 4)
+ARTWORK_DPI = (72, 600)
+ARTWORK_BLEED_MM = (0.0, 2.0)
 
 
 # --------------------------------------------------------------------------
@@ -130,10 +139,10 @@ def _commit(paths: common.ProjectPaths, apply) -> None:
         common.save_state(paths, new)
 
 
-def _preview(name: str, res: _Result) -> bool:
+def _preview(name: str, res: _Result, which: str = "auto") -> bool:
     """Refresh previews; a failure here is a warning, not a failure of the edit."""
     try:
-        res.add(_script("render_preview").run(name, "auto"))
+        res.add(_script("render_preview").run(name, which))
         return True
     except UnfoldError as err:
         res.warnings.append(warn("PREVIEW_FAILED", f"Could not update the preview image: {err.message}", reason=err.code))
@@ -163,8 +172,10 @@ def _companions(src: Path) -> list[Path]:
     """Extra files next to the source that the model needs (mtl, textures, gltf buffers)."""
     out: list[Path] = []
     base = src.parent
+    real_base = base.resolve()
 
     def add(rel: str) -> Path | None:
+        """Take a file if its name and, after following symlinks, its real path stay in the source folder."""
         rel = rel.strip().strip('"')
         if not rel or "://" in rel or rel.startswith("data:"):
             return None
@@ -172,7 +183,7 @@ def _companions(src: Path) -> list[Path]:
         if rp.is_absolute() or ".." in rp.parts:
             return None
         cand = base / rp
-        if cand.is_file() and cand not in out and cand != src:
+        if cand.is_file() and cand not in out and cand != src and cand.resolve().is_relative_to(real_base):
             out.append(cand)
             return cand
         return None
@@ -185,6 +196,7 @@ def _companions(src: Path) -> list[Path]:
             return out
         mtls: list[Path] = []
         for line in lines:
+            line = line.strip()
             if line.lower().startswith("mtllib"):
                 rest = line[6:].strip()
                 got = add(rest)
@@ -206,6 +218,10 @@ def _companions(src: Path) -> list[Path]:
                     rest = parts[1].strip()
                     if not add(rest):
                         add(rest.split()[-1])
+                    # The file mesh_prep will look for (options and spaces); add() keeps it inside the folder
+                    found = _script("mesh_prep")._find_map(base, rest)
+                    if found is not None and found.is_relative_to(base):
+                        add(found.relative_to(base).as_posix())
     elif ext == ".gltf":
         try:
             doc = json.loads(src.read_text(encoding="utf-8"))
@@ -323,6 +339,16 @@ def _no_room(paths: common.ProjectPaths, state: dict, key: str) -> bool:
     return any(p.get("id") == pid and (p.get("flap") or {}).get("auto_hidden") for p in pairs)
 
 
+def _set_flap(state: dict, key: str, flip: bool, hidden: bool, keep: bool = False) -> None:
+    """Write a flap override; one that is back at the defaults is dropped unless ``keep``."""
+    flaps = state["overrides"]["flaps"]
+    entry = {**(flaps.get(key) or {}), "flip_side": flip, "hidden": hidden}
+    if set(entry) <= {"flip_side", "hidden"} and not flip and not hidden and not keep:
+        flaps.pop(key, None)
+    else:
+        flaps[key] = entry
+
+
 def cmd_flap(name: str, action: str, ident: str) -> dict:
     paths = common.get_paths(name)
     state = common.load_state(paths)
@@ -340,13 +366,7 @@ def cmd_flap(name: str, action: str, ident: str) -> dict:
     keep = action == "show" and _no_room(paths, state, key)
 
     def apply(st: dict) -> None:
-        entry = dict(st["overrides"]["flaps"].get(key) or {})
-        entry["flip_side"] = flip
-        entry["hidden"] = hidden
-        if set(entry) <= {"flip_side", "hidden"} and not flip and not hidden and not keep:
-            st["overrides"]["flaps"].pop(key, None)  # back to default: no override
-        else:
-            st["overrides"]["flaps"][key] = entry
+        _set_flap(st, key, flip, hidden, keep)
 
     new_state = copy.deepcopy(state)
     apply(new_state)
@@ -457,6 +477,115 @@ def cmd_island(name: str, island_arg: str, page: int | None, rotate: float | Non
         previewed = _preview(name, res)
     summary = {"island": iid, "locked": lock is not None, "lock": lock, "pack": pack_sum, "previewed": previewed}
     return res.payload(name, summary)
+
+
+# --------------------------------------------------------------------------
+# artwork
+# --------------------------------------------------------------------------
+
+def _check_artwork_values(state: dict, dpi, bleed) -> None:
+    """BAD_SETTING unless the values given (None = not given) are allowed."""
+    lo, hi = ARTWORK_DPI
+    if dpi is not None and not lo <= dpi <= hi:
+        raise UnfoldError("BAD_SETTING", f"Invalid artwork_dpi value: {dpi!r} ({lo} to {hi}).", {"setting": "artwork_dpi"})
+    if bleed is None:
+        return
+    lo, hi = ARTWORK_BLEED_MM
+    if not lo <= bleed <= hi:       # also refuses nan
+        raise UnfoldError("BAD_SETTING", f"Invalid artwork_bleed_mm value: {bleed!r} ({lo:g} to {hi:g} mm).",
+                          {"setting": "artwork_bleed_mm"})
+    half = float(state["settings"]["padding_mm"]) / 2.0
+    if bleed > half:
+        raise UnfoldError(
+            "BAD_SETTING",
+            f"A bleed of {bleed:g} mm is more than half the {2 * half:g} mm padding between pieces; use --bleed {half:g} or less.",
+            {"setting": "artwork_bleed_mm", "max_bleed_mm": half},
+        )
+
+
+def cmd_artwork(name: str, action: str, dpi: int | None = None, bleed: float | None = None) -> dict:
+    paths = common.get_paths(name)
+    state = common.load_state(paths)
+    art = _script("artwork")
+    on = action == "on"
+    _check_artwork_values(state, dpi, bleed)
+    _, old_dpi, old_bleed = art.settings_of(state)
+    dpi = int(old_dpi if dpi is None else dpi)
+    bleed = float(old_bleed if bleed is None else bleed)
+    if on:  # stored values count too: the padding may have changed since
+        _check_artwork_values(state, dpi, bleed)
+        art.check_source(paths)
+    new = copy.deepcopy(state)
+    new["settings"].update(artwork="texture" if on else "none", artwork_dpi=dpi, artwork_bleed_mm=bleed)
+    changed = new != state
+    res = _Result()
+    previewed = False
+    with _Transaction(paths):
+        if changed:
+            common.save_state(paths, new)
+        if _layout_is_fresh(paths):
+            previewed = _preview(name, res, "pages")
+    summary = {"artwork": new["settings"]["artwork"], "artwork_dpi": dpi, "artwork_bleed_mm": bleed,
+               "changed": changed, "previewed": previewed}
+    return res.payload(name, summary)
+
+
+def _layout_is_fresh(paths: common.ProjectPaths) -> bool:
+    if not (paths.unfold.exists() and paths.layout.exists()):
+        return False
+    try:
+        layout = common.read_json(paths.layout)
+    except UnfoldError:
+        return False
+    return isinstance(layout, dict) and layout.get("unfold_hash") == common.file_hash(paths.unfold)
+
+
+def _artwork_source_problem(paths: common.ProjectPaths, state: dict) -> dict | None:
+    """Warning when artwork is on but its source cannot be used, so that every export would fail; else None."""
+    if state["settings"].get("artwork", "none") == "none":
+        return None
+    try:
+        _script("artwork").check_source(paths)
+    except UnfoldError as err:
+        return warn(err.code, err.message, reason=err.details.get("reason"), source="artwork")
+    except Exception as err:  # noqa: BLE001 - status reports a broken source, it never fails on one
+        return warn("NO_UV", f"The artwork source cannot be read: {err}", reason="invalid", source="artwork")
+    return None
+
+
+def _artwork_export_problem(paths: common.ProjectPaths, state: dict) -> str | None:
+    """Why the exported pattern does not show the artwork the settings ask for; None if it does.
+
+    ``work/export.json`` records what was exported; no file means no artwork.
+    """
+    record = paths.work / "export.json"
+    was: dict = {}
+    if record.exists():
+        try:
+            data = common.read_json(record)
+            was = data["artwork"]
+            old = (was["mode"], was["dpi"], was["bleed_mm"])
+        except (UnfoldError, KeyError, TypeError):
+            return "work/export.json is unreadable"
+    else:
+        old = ("none", None, None)
+    mode = state["settings"].get("artwork", "none")
+    if old[0] != mode:
+        return f"artwork: {old[0]} → {mode}"
+    if mode == "none":
+        return None
+    try:
+        art = _script("artwork")
+        _, dpi, bleed = art.settings_of(state)
+        if not _close(old[1], dpi):
+            return f"artwork_dpi: {old[1]} → {dpi}"
+        if not _close(old[2], bleed):
+            return f"artwork_bleed_mm: {old[2]} → {bleed}"
+        if was.get("source_hash") != art.source_hash(paths):
+            return "the artwork source (UVs or images) changed"
+    except (UnfoldError, OSError) as err:
+        return f"the artwork source cannot be read: {getattr(err, 'message', err)}"
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -590,6 +719,13 @@ def cmd_status(name: str) -> dict:
                 add_stale(png, "older than layout.json")
 
     export_fresh = have["pdf"] and have["svg"]
+    no_source = _artwork_source_problem(paths, state) if have["normalized"] else None
+    artwork_problem = None
+    if no_source:
+        outstanding.append(no_source)
+        artwork_problem = f"the artwork source cannot be used: {no_source['message']}"
+    elif have["pdf"] or have["svg"]:
+        artwork_problem = _artwork_export_problem(paths, state)
     for p in (paths.pdf, paths.svg):
         if p.exists() and have["layout"]:
             if not layout_fresh:
@@ -597,6 +733,9 @@ def cmd_status(name: str) -> dict:
                 export_fresh = False
             elif older(p, paths.layout):
                 add_stale(p, "older than layout.json")
+                export_fresh = False
+            elif artwork_problem:
+                add_stale(p, artwork_problem)
                 export_fresh = False
     if not have["layout"]:
         export_fresh = False
@@ -615,6 +754,9 @@ def cmd_status(name: str) -> dict:
     n = name
     if not have["normalized"]:
         next_step = f"{SLASH['prepare']} {n}"
+    elif no_source:     # before anything else: /export-pattern can only fail
+        redo = no_source.get("reason") in ("stale", "invalid")
+        next_step = f"{SLASH['prepare']} {n}" if redo else f"{SLASH['artwork']} {n} off"
     elif not unfold_fresh or not unfold_preview_fresh:
         next_step = f"{SLASH['unfold']} {n}"
     elif not layout_fresh or not pages_preview_fresh:
@@ -647,6 +789,7 @@ def cmd_status(name: str) -> dict:
         "pairs": len(unfold.get("pairs", [])) if unfold else 0,
         "faces": (unfold.get("stats") or {}).get("faces") if unfold else report.get("faces"),
         "seam_source": s.get("seam_source", "auto"),
+        "artwork": s.get("artwork", "none"),
         "overrides": {"edges": len(ov["edges"]), "flaps": len(ov["flaps"]), "islands": len(ov["islands"]), "stale_locks": stale_locks},
         "mesh_changed": mesh_changed,
         "stale": stale,
@@ -660,6 +803,8 @@ def cmd_status(name: str) -> dict:
     if qa_errors:
         summary["qa_errors"] = qa_errors
         summary["message"] = "Exported, but QA still reports errors; do not print yet. Run /qa to see the fix commands."
+    if no_source:
+        summary["message"] = f"Artwork is on, but it cannot be printed, so export will fail. {no_source['message']}"
     if ready:
         summary["message"] = "The pattern is ready to print (print at 100%, then measure the 50 mm ruler)."
     files = [paths.rel(getattr(paths, k)) for k, v in have.items() if v]
@@ -855,29 +1000,206 @@ def _convex_overlap_area(P, Q, tol: float = OVERLAP_DEPTH_TOL_MM) -> float:
     return abs(0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
 
 
-def _check_labels(paths: common.ProjectPaths, layout: dict, unfold: dict, name: str, iss: "_Issues") -> None:
-    """Every pair must show its ID on at least one side (both, between islands); every island its ID."""
-    labels = None
-    if paths.labels.exists():
+def _mean_widths(et: common.EdgeTable, tri_pts: dict[int, np.ndarray], island_tris: dict[str, list[int]]) -> dict[str, float]:
+    """Island -> 2 × face area / outline perimeter, mm: about the width of a long strip.
+
+    An edge is on the outline unless two faces of the island meet there on paper.
+    """
+    island_of = {f: iid for iid, faces in island_tris.items() for f in faces if f in tri_pts}
+    perimeter = {iid: 0.0 for iid in island_tris}
+    for ef in et.edge_faces:
+        ends = [(island_of[f], tri_pts[f][i], tri_pts[f][(i + 1) % 3]) for f, i in ef if f in island_of]
+        if (len(ef) == 2 and len(ends) == 2 and ends[0][0] == ends[1][0]
+                and np.abs(ends[0][1] - ends[1][2]).max() <= LEN_TOL_MM
+                and np.abs(ends[0][2] - ends[1][1]).max() <= LEN_TOL_MM):
+            continue
+        for iid, a, b in ends:
+            perimeter[iid] += float(np.hypot(*(b - a)))
+    area = {iid: 0.0 for iid in island_tris}
+    for f, iid in island_of.items():
+        (ax, ay), (bx, by), (cx, cy) = tri_pts[f]
+        area[iid] += abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) / 2.0
+    return {iid: 2.0 * area[iid] / per for iid, per in perimeter.items() if per > 0}
+
+
+def _height_limit(V: np.ndarray, F: np.ndarray, settings: dict, height: float) -> float:
+    """``height`` if unfold accepts every face at that height, else the largest height it accepts.
+
+    Asks unfold's own check, because that is what the suggested command will run into.
+    """
+    unfold = _script("unfold")
+    x0, y0, x1, y1 = common.printable_rect(settings["paper"], float(settings["margin_mm"]))
+    try:
+        geo = unfold.Geometry(V, F, height / float(np.ptp(V[:, 2])))
+        unfold._check_single_faces(geo, unfold.Sheet(x1 - x0, y1 - y0, float(settings["flap_width_mm"])), height)
+    except UnfoldError as err:
+        return float(err.details.get("max_height_mm") or 0.0)
+    return height
+
+
+def _flap_overlaps(tri_pts: dict[int, np.ndarray], island_tris: dict[str, list[int]],
+                   flaps: dict[str, tuple[str, np.ndarray]]) -> list[tuple[str, int | None, str | None]]:
+    """[(pair, face, None) | (pair, None, other pair)] for visible flaps ``pair -> (island, polygon)``.
+
+    One entry per flap that covers faces of its island, one per two flaps that cover each other.
+    """
+    boxes = {pid: (*pts.min(axis=0), *pts.max(axis=0)) for pid, (_, pts) in flaps.items()}
+    face_boxes = {f: (*pts.min(axis=0), *pts.max(axis=0)) for f, pts in tri_pts.items()}
+
+    def apart(p, q) -> bool:
+        return p[0] > q[2] or q[0] > p[2] or p[1] > q[3] or q[1] > p[3]
+
+    found: list[tuple[str, int | None, str | None]] = []
+    for pid, (iid, pts) in flaps.items():
+        for f in island_tris.get(iid, []):
+            if (f in tri_pts and not apart(boxes[pid], face_boxes[f])
+                    and _convex_overlap_area(pts, tri_pts[f]) > common.EPS_AREA_MM2):
+                found.append((pid, f, None))
+                break
+    items = list(flaps.items())
+    for x, (p1, (i1, pts1)) in enumerate(items):
+        for p2, (i2, pts2) in items[x + 1:]:
+            if i1 == i2 and not apart(boxes[p1], boxes[p2]) and _convex_overlap_area(pts1, pts2) > common.EPS_AREA_MM2:
+                found.append((p1, None, p2))
+    return found
+
+
+class _CachedSolution:
+    """Stands in for the path of unfold_cache.json: readable, but there is no file to write to."""
+
+    def __init__(self, data: bytes):
+        self.read_bytes = lambda: data
+
+
+class _Trials:
+    """Tries an edit in memory, so that qa only suggests edits that help.  Writes nothing.
+
+    ``unfold.compute`` has no side effects; its slow part, the automatic solution, is taken from
+    the cache unfold.run left behind.  Without that cache, or if the cache does not reproduce the
+    current unfold.json, nothing is tried (``ready`` is False) and suggestions stay conditional.
+    """
+
+    def __init__(self, paths: common.ProjectPaths, state: dict, unfold: dict, V: np.ndarray, F: np.ndarray):
+        self.state, self.V, self.F = state, V, F
+        self.left = QA_MAX_TRIALS
+        self.ready = False
+        self.mod = _script("unfold")
+        self.mesh_hash = common.file_hash(paths.normalized)
         try:
-            labels = common.read_json(paths.labels)
+            cached = common.read_json(paths.work / self.mod.CACHE_NAME)
+            self.uv = (common.read_json(paths.uv_source)
+                       if state["settings"].get("seam_source", "auto") != "auto" else None)
+            # Any other solution would have to be computed, which is too slow here.  The code version
+            # may differ, though: what counts is that the result matches unfold.json.
+            if {k: v for k, v in cached["key"].items() if k != "code"} != self._cache_key(float(unfold["scale"])):
+                return
+            cached["key"]["code"] = self.mod._code_version()
+            self.cache = _CachedSolution(json.dumps(cached).encode())
+            now = self._compute(state)
+        except (UnfoldError, KeyError, TypeError, ValueError, AttributeError):
+            return      # missing, damaged or foreign cache
+        self.ready = all(now[k] == unfold.get(k) for k in ("mesh_hash", "scale", "islands", "pairs"))
+        self.before = self._score(now)
+
+    def _cache_key(self, scale: float) -> dict:
+        """What unfold.compute asks its cache for, without the code version."""
+        st = self.state["settings"]
+        mode = st.get("seam_source", "auto")
+        key = {"mesh_hash": self.mesh_hash, "paper": st["paper"], "seam_source": mode,
+               **{k: float(st[k]) for k in ("height_mm", "flap_width_mm", "fold_threshold_deg", "margin_mm")}}
+        if mode != "auto":
+            geo = self.mod.Geometry(self.V, self.F, scale)
+            kept, _ = self.mod.plan_charts(geo, self.mod.source_seams(geo, self.uv, self.mesh_hash, mode))
+            key["kept_seams"] = self.mod._digest(sorted(kept))
+        return key
+
+    def _compute(self, state: dict) -> dict:
+        return self.mod.compute(self.V, self.F, copy.deepcopy(state), self.mesh_hash, self.cache, self.uv)
+
+    @staticmethod
+    def _score(u: dict) -> tuple[list, int, int]:
+        """(flap overlaps, islands, seams without a visible flap), measured on the 2D geometry."""
+        tris = {isl["id"]: [t["face"] for t in isl["triangles"]] for isl in u["islands"]}
+        pts = {t["face"]: np.asarray(t["points"], dtype=float) for isl in u["islands"] for t in isl["triangles"]}
+        flaps = {p["id"]: (p["flap"]["island"], np.asarray(p["flap"]["polygon"], dtype=float))
+                 for p in u["pairs"] if not p["flap"]["hidden"]}
+        return _flap_overlaps(pts, tris, flaps), len(tris), len(u["pairs"]) - len(flaps)
+
+    def helps(self, pair: dict, action: str) -> bool | None:
+        """Does ``flip`` or ``join`` of this pair leave fewer overlaps at no other cost?  None: not tried."""
+        if not self.ready or self.left <= 0:
+            return None
+        self.left -= 1
+        st = copy.deepcopy(self.state)
+        if action == "join":
+            st["overrides"]["edges"][pair["edge"]] = "force_join"
+        else:
+            key = pair.get("key") or pair["edge"]
+            cur = st["overrides"]["flaps"].get(key) or {}
+            _set_flap(st, key, not cur.get("flip_side", False), bool(cur.get("hidden", False)))
+        try:
+            overlaps, islands, bare = self._score(self._compute(st))
         except UnfoldError:
-            labels = None
-    if not isinstance(labels, dict) or labels.get("layout_hash") != common.file_hash(paths.layout):
+            return False
+        if action == "flip" and any(pair["id"] in (p, q) for p, _, q in overlaps):
+            return False
+        return len(overlaps) < len(self.before[0]) and islands <= self.before[1] and bare <= self.before[2]
+
+
+def _flap_suggestion(name: str, pairs: list[dict], trials: _Trials | None, roomier: str | None) -> str:
+    """What to do about a flap (or two flaps) covering something: an edit that was tried and helps,
+    else a larger model, worded as the unchecked hope it is.  ``roomier``: that /unfold command."""
+    untried = False
+    for action in ("flip", "join"):
+        for p in pairs:
+            helps = trials.helps(p, action) if trials else None
+            if helps:
+                return f"{SLASH['flap']} {name} flip {p['id']}" if action == "flip" else f"{SLASH['seam']} {name} join {p['edge']}"
+            untried |= helps is None
+    if untried:
+        text = "flipping or joining was not checked"
+        join = f"; or, if the join is possible: {SLASH['seam']} {name} join {pairs[0]['edge']}"
+    else:
+        text, join = "neither flipping nor joining clears it", ""
+    if roomier:
+        return f"{roomier} may leave room for the flap ({text}; the height is not checked either){join}"
+    return f"Cut the face complete and trim the flap where they overlap ({text}){join}"
+
+
+def _fresh_labels(paths: common.ProjectPaths) -> dict | None:
+    """work/labels.json if it belongs to the current layout.json, else None."""
+    if not (paths.labels.exists() and paths.layout.exists()):
+        return None
+    try:
+        labels = common.read_json(paths.labels)
+    except UnfoldError:
+        return None
+    fresh = isinstance(labels, dict) and labels.get("layout_hash") == common.file_hash(paths.layout)
+    return labels if fresh else None
+
+
+def _labelled_islands(labels: dict) -> set[str]:
+    return {iid for pg in (labels.get("pages") or {}).values()
+            for iid, ok in ((pg or {}).get("islands") or {}).items() if ok}
+
+
+def _check_labels(labels: dict | None, unfold: dict, name: str, iss: "_Issues", thin: set[str]) -> None:
+    """Every pair must show its ID on at least one side (both, between islands); every island its ID.
+
+    ``thin``: islands already reported as ISLAND_TOO_THIN; their missing labels are not news.
+    """
+    if labels is None:
         iss.add("info", "LABELS_NOT_RENDERED", "No printed labels match the current layout (work/labels.json missing or out of date); labels were not checked.",
                 f"{SLASH['layout']} {name}")
         return
     pair_sides: dict[str, list[bool]] = {}
-    island_ok: set[str] = set()
+    island_ok = _labelled_islands(labels)
     for pg in (labels.get("pages") or {}).values():
         for pid, rec in ((pg or {}).get("pairs") or {}).items():
             flags = list((rec or {}).get("sides") or [])
             cur = pair_sides.setdefault(pid, [False, False])
             for k, v in enumerate(flags[:2]):
                 cur[k] = cur[k] or bool(v)
-        for iid, ok in ((pg or {}).get("islands") or {}).items():
-            if ok:
-                island_ok.add(iid)
     for p in unfold.get("pairs", []):
         pid, eid = p["id"], p.get("edge")
         flags = pair_sides.get(pid, [False, False])
@@ -890,6 +1212,8 @@ def _check_labels(paths: common.ProjectPaths, layout: dict, unfold: dict, name: 
             sug += f"; or join the short edge: {SLASH['seam']} {name} join {eid}"
         isl = [s_.get("island") for s_ in sides]
         if not any(flags):
+            if isl and set(isl) <= thin:
+                continue
             iss.add("error", "PAIR_UNLABELED", f"{pid} (edge {eid}, {length:.2f} mm long) has no printed ID on either side.", sug,
                     pair=pid, edge=eid, islands=isl)
         else:
@@ -899,11 +1223,13 @@ def _check_labels(paths: common.ProjectPaths, layout: dict, unfold: dict, name: 
                     f"{pid} is missing its ID on one side ({'same island' if same else 'between two different islands'}).", None if same else sug,
                     pair=pid, edge=eid, islands=isl, missing_side=missing[0])
     for isl in unfold.get("islands", []):
-        if isl["id"] not in island_ok:
-            iss.add("error", "ISLAND_UNLABELED", f"Island {isl['id']} has no printed ID.", f"{SLASH['layout']} {name}", island=isl["id"])
+        if isl["id"] not in island_ok and isl["id"] not in thin:
+            iss.add("error", "ISLAND_UNLABELED", f"Island {isl['id']} has no printed ID.",
+                    f"{SLASH['unfold']} {name} --height <larger>", island=isl["id"])
 
 
-def cmd_qa(name: str) -> dict:
+def cmd_qa(name: str, trials: bool = False) -> dict:
+    """``trials``: try edits in memory to find suggestions for overlapping flaps (up to a few seconds)."""
     import shapely
     import shapely.affinity
     from shapely.geometry import Polygon
@@ -1037,12 +1363,40 @@ def cmd_qa(name: str) -> dict:
                 if abs(e["dihedral_deg"] - exp_d) > ANGLE_TOL_DEG:
                     iss.add("error", "DIHEDRAL_MISMATCH", f"Edge {eid}: dihedral_deg {e['dihedral_deg']} ≠ {exp_d:.4f}.", edge=eid)
 
+    # ---- islands too thin to fold or label
+    settings = {**state["settings"], **(unfold.get("settings") or {})}
+    height = float(settings["height_mm"])
+    thin: set[str] = set()
+    labels = _fresh_labels(paths)
+    bare = set(island_tris) - _labelled_islands(labels) if labels else set()
+    for iid, width in (_mean_widths(et, tri_pts, island_tris) if bare else {}).items():
+        if iid not in bare or width >= THIN_ISLAND_MM:
+            continue
+        thin.add(iid)
+        need = math.ceil(height * THIN_ISLAND_MM / width) if width > 0 else math.inf
+        goal = math.ceil(height * THIN_ISLAND_MM * THIN_HEIGHT_RESERVE / width) if width > 0 else math.inf
+        limit = _height_limit(V, F, settings, goal) if goal < math.inf else 0.0
+        if need <= limit:
+            sug = f"{SLASH['unfold']} {name} --height {min(goal, math.floor(limit))}"
+        else:
+            mine = set(island_tris[iid])
+            whole = all(len({f in mine for f, _ in ef}) == 1 for ef in et.edge_faces)
+            sug = f"Thicken or remove this {'body' if whole else 'part'} in the source model, then import it again with /new-model"
+            if limit > 0:
+                sug += f" (it needs a height of {need} mm, but the largest face only fits the page up to {limit:g} mm)"
+        iss.add("error", "ISLAND_TOO_THIN",
+                f"Island {iid} is only {width:.2f} mm wide on average (< {THIN_ISLAND_MM:g}): too thin to fold or to carry its ID.",
+                sug, island=iid, width_mm=round(width, 3))
+
     # ---- pairs and flaps
-    def tiny_sug(pid: str, eid: str) -> str:
+    def tiny_sug(pid: str, eid: str) -> str | None:
+        if {s["island"] for s in pair_by_id[pid]["sides"]} <= thin:
+            return None     # nothing helps there but the fix for ISLAND_TOO_THIN
         # Never suggest hiding: that would remove the only glue tab of the seam.
         return (f"Increase --flap-width or --height (for example {SLASH['unfold']} {name} --height <larger>); "
                 f"or join the edge if possible: {SLASH['seam']} {name} join {eid}")
     flap_pts: dict[str, np.ndarray] = {}
+    pair_by_id = {p["id"]: p for p in unfold.get("pairs", [])}
     flap_polys: dict[str, tuple[str, str, Polygon]] = {}  # pair -> (island, edge, polygon) for visible flaps
     for p in unfold.get("pairs", []):
         pid, eid = p["id"], p.get("edge")
@@ -1110,7 +1464,8 @@ def cmd_qa(name: str) -> dict:
         elen = float(np.linalg.norm(V[a] - V[b])) * scale
         visible = len(et.edge_faces[k]) != 2 or e.get("fold") != "flat"
         if visible and elen < SHORT_EDGE_MM:
-            sug = f"{SLASH['seam']} {name} join {e['id']}" if e.get("kind") == "seam" else None
+            on_thin = {s["island"] for s in e.get("sides", [])} <= thin
+            sug = f"{SLASH['seam']} {name} join {e['id']}" if e.get("kind") == "seam" and not on_thin else None
             iss.add("warning", "SHORT_EDGE", f"Edge {e['id']} is only {elen:.2f} mm long (< {SHORT_EDGE_MM:g}).", sug,
                     edge=e["id"], pair=e.get("pair"), length_mm=round(elen, 3))
 
@@ -1129,19 +1484,22 @@ def cmd_qa(name: str) -> dict:
                 if ar > eps:
                     iss.add("error", "FACE_OVERLAP", f"Island {iid}: faces {items[i][0]} and {items[j][0]} overlap by {ar:.4g} mm².",
                             island=iid, faces=[items[i][0], items[j][0]], area_mm2=round(ar, 6))
-    items_flaps = list(flap_polys.items())
-    for pid, (iid, eid, poly) in items_flaps:
-        for f, g in tri_polys.get(iid, []):
-            if poly.intersects(g) and _convex_overlap_area(flap_pts[pid], tri_pts[f]) > eps:
-                iss.add("warning", "FLAP_OVERLAP", f"{pid}: the flap overlaps face {f} (island {iid}).",
-                        f"{SLASH['flap']} {name} flip {pid}", pair=pid, edge=eid, island=iid, face=f)
-                break
-    for x in range(len(items_flaps)):
-        for y in range(x + 1, len(items_flaps)):
-            (p1, (i1, _e1, g1)), (p2, (i2, _e2, g2)) = items_flaps[x], items_flaps[y]
-            if i1 == i2 and g1.intersects(g2) and _convex_overlap_area(flap_pts[p1], flap_pts[p2]) > eps:
-                iss.add("warning", "FLAP_OVERLAP", f"Flaps {p1} and {p2} overlap (island {i1}).",
-                        f"{SLASH['flap']} {name} flip {p1}", pair=p1, other_pair=p2, island=i1)
+    overlaps = _flap_overlaps(tri_pts, island_tris, {pid: (flap_polys[pid][0], pts) for pid, pts in flap_pts.items()})
+    tryout = _Trials(paths, state, unfold, V, F) if overlaps and trials else None
+    roomier = None
+    if overlaps:
+        larger = math.floor(_height_limit(V, F, settings, math.ceil(ROOMIER_HEIGHT * height - 1e-9)))
+        if larger > height:
+            roomier = f"{SLASH['unfold']} {name} --height {larger}"
+    for pid, f, other in overlaps:
+        iid, eid, _ = flap_polys[pid]
+        sug = _flap_suggestion(name, [pair_by_id[q] for q in (pid, other) if q], tryout, roomier)
+        if other is None:
+            iss.add("warning", "FLAP_OVERLAP", f"{pid}: the flap overlaps face {f} (island {iid}).", sug,
+                    pair=pid, edge=eid, island=iid, face=f)
+        else:
+            iss.add("warning", "FLAP_OVERLAP", f"Flaps {pid} and {other} overlap (island {iid}).", sug,
+                    pair=pid, other_pair=other, island=iid)
 
     # ---- island footprint + bbox convention
     foot_local: dict[str, object] = {}
@@ -1214,7 +1572,7 @@ def cmd_qa(name: str) -> dict:
                                     f"{SLASH['island']} {name} {i2} --move X Y", island=i1, other_island=i2, page=page, area_mm2=round(float(ar), 4))
 
         # ---- printed labels (work/labels.json, written by the renderers)
-        _check_labels(paths, layout, unfold, name, iss)
+        _check_labels(labels, unfold, name, iss, thin)
 
     # ---- assemble
     order = {"error": 0, "warning": 1, "info": 2}
@@ -1258,6 +1616,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rotate", type=float, metavar="DEG")
     p.add_argument("--move", type=float, nargs=2, metavar=("X", "Y"))
     p.add_argument("--unlock", action="store_true")
+    p = sub.add_parser("artwork", help="print the model's texture on the pattern, or go back to line work only")
+    p.add_argument("name")
+    p.add_argument("action", choices=["on", "off"])
+    p.add_argument("--dpi", type=int, metavar="N", help=f"image resolution in the export ({ARTWORK_DPI[0]} to {ARTWORK_DPI[1]}, default 300)")
+    p.add_argument("--bleed", type=float, metavar="MM",
+                   help=f"how far the artwork runs past cut lines ({ARTWORK_BLEED_MM[0]:g} to {ARTWORK_BLEED_MM[1]:g} mm, default 1)")
     p = sub.add_parser("status", help="stage, counts, stale files, next step")
     p.add_argument("name")
     p = sub.add_parser("qa", help="independent machine checks")
@@ -1291,13 +1655,15 @@ def _dispatch(argv: list[str]) -> dict:
         if a.page is not None and a.page < 1:
             ap.error("--page must be ≥ 1")
         return cmd_island(a.name, a.island_id, a.page, a.rotate, a.move, a.unlock)
+    if a.cmd == "artwork":
+        return cmd_artwork(a.name, a.action, a.dpi, a.bleed)
     if a.cmd == "status":
         return cmd_status(a.name)
     if a.cmd == "show":
         if a.offset < 0 or (a.limit is not None and a.limit < 1):
             ap.error("--offset must be ≥ 0 and --limit must be ≥ 1")
         return cmd_show(a.name, a.what, a.all, a.offset, a.limit)
-    return cmd_qa(a.name)
+    return cmd_qa(a.name, trials=True)
 
 
 main = common.cli(SCRIPT, _dispatch)

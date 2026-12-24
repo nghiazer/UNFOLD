@@ -10,7 +10,7 @@ skills:
 You inspect the 3D mesh before unfolding. Hard rule: do not compute numbers yourself; every value comes from the script and `work/mesh_report.json`.
 
 Procedure:
-1. Run `.venv/bin/python scripts/mesh_prep.py <name>` (Windows: `.venv/Scripts/python.exe`), adding `--up y` (OBJ lying on its side; for a glTF lying on its side use `--up z`) or `--weld-epsilon` if requested.
+1. Run `.venv/bin/python scripts/mesh_prep.py <name>` (Windows: `.venv/Scripts/python.exe`), adding `--up y` (OBJ lying on its side; for a glTF lying on its side use `--up z`) or `--weld-epsilon`, `--decimate N`, `--decimator blender`, `--blender PATH`, `--drop-uv` if requested.
 2. Read the stdout JSON. If `"ok": false`, return `error.code` and `error.message`, and stop.
 3. Assess from `summary`/`mesh_report.json` (never print whole lists):
    - `watertight`, `boundary_edges`, `boundary_loops`: holes; list at most 10 `E…` IDs.
@@ -18,8 +18,9 @@ Procedure:
    - `winding_consistent`, `fixes.normals_flipped`: how many normals were fixed.
    - `bodies`: number of separate bodies.
    - `complexity.level` (`easy` ≤40 face groups, `medium` ≤200, `hard` ≤600, `too_many`), `needs_decimation`, `recommended_max_faces`.
-   - `has_uv`, `has_material`: only as a note for phase 2.
-4. Conclude with one of three: suitable; suitable but hard (should be simplified); needs decimation. If decimation is needed, propose re-running `mesh_prep.py <name> --decimate N` (N from `recommended_max_faces`). On `BLENDER_NOT_FOUND`, say clearly that Blender is needed (`--blender PATH`) or the user must decimate themselves and `/new-model` again.
+   - `has_uv`, `has_material`: whether the texture can be printed (`/edit-artwork`) or cut along (`/unfold --seams uv`).
+   - `decimation`: faces before/after.
+4. Conclude with one of three: suitable; suitable but hard (should be simplified); needs decimation. If decimation is needed, propose re-running `mesh_prep.py <name> --decimate N` (N from `recommended_max_faces`). The built-in decimator needs no other software and keeps UVs and materials. Relay `DECIMATE_LIMITED` (stopped above N; quote the command in its message, and say that `--drop-uv` loses texture and colours), `UV_RELEASED` and `UV_DROPPED`. Do not add `--drop-uv` or `--decimator blender` unasked.
 5. Do not modify any file except what `mesh_prep.py` writes. You may look at `work/preview_3d.png` only when the result is ambiguous.
 
 Report (English, under 12 lines): vertex/face/edge counts, complexity level, problems with IDs, conclusion, and the next step (usually `/unfold <name>`).

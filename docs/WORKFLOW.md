@@ -45,7 +45,7 @@ Creates `projects/<name>/`, copies the 3D file (plus the `.mtl` and textures for
 - `PROJECT_EXISTS`: the name is taken. Pick another name or continue the existing project; nothing is deleted.
 - `UNSUPPORTED_FORMAT`: only `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off` are accepted.
 
-### `/prep <name> [--up z|y] [--weld-epsilon E] [--decimate N] [--blender PATH]`
+### `/prep <name> [--up z|y] [--weld-epsilon E] [--decimate N] [--decimator builtin|blender] [--blender PATH] [--drop-uv]`
 
 The `mesh-inspector` agent runs `mesh_prep.py`: reads the file, welds duplicate vertices, drops degenerate and duplicate faces, splits T-junctions, makes normals consistently point outward, and rotates to Z-up. It produces `work/normalized.obj`, `work/mesh_report.json`, `work/preview_3d.png` (4 views), and `work/uv_source.json` if the source file has UVs.
 
@@ -62,12 +62,14 @@ Reading the report:
 Flags:
 
 - `--up y`: the OBJ/STL file uses Y as up. `--up z` with glTF: skip the default Y→Z rotation. The `UP_AXIS_SUSPECT` warning says the model seems to be lying down and prints the exact command to type; the script never rotates by itself.
-- `--decimate N`: reduce to about N faces through Blender. Without Blender: `BLENDER_NOT_FOUND`.
+- `--decimate N`: reduce to at most N faces. The built-in decimator (default) needs no extra software and keeps UVs and materials. It does not change the topology or move open borders, material boundaries or UV seams out of line, so it may stop above N (`DECIMATE_LIMITED`).
+- `--drop-uv`: with `--decimate`, throw away UVs and materials first so that they cannot limit the reduction. The texture can then no longer be printed.
+- `--decimator blender` (or just `--blender PATH`): use Blender instead, if you have it. It drops UVs and materials.
 - `--weld-epsilon`: vertex weld threshold, relative to the bounding box diagonal (default `1e-5`).
 
 `/prep` only runs when you call it. If you rerun it with different flags after editing, the mesh changes and `/unfold` reports `MESH_CHANGED` (see section 4).
 
-### `/unfold <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--reset]`
+### `/unfold <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--seams auto|uv|material] [--reset]`
 
 Unfolds the mesh into 2D pieces measured in mm, chooses the cut lines, places the glue flaps, and determines mountain/valley folds. Produces `work/unfold.json` and `work/unfold_preview.png`.
 
@@ -76,6 +78,7 @@ Unfolds the mesh into 2D pieces measured in mm, chooses the cut lines, places th
 | `--height` | 150 | Model height along the Z axis, mm. Sets the scale |
 | `--flap-width` | 5 | Flap width, mm |
 | `--fold-threshold` | 3 | Fold angles (degrees) below this are treated as flat and not drawn |
+| `--seams` | `auto` | `uv` cuts along UV seams and material boundaries, `material` along material boundaries only |
 | `--reset` | | Delete all manual edits, keep the settings |
 
 Flags are saved in `state.json`. Rerunning `/unfold` without `--reset` **keeps** your edits.
@@ -122,11 +125,20 @@ Locks a piece: puts it on page N, rotates it to an absolute DEG degrees, and mov
 
 A locked piece is always respected, even when it causes an `OUT_OF_MARGIN`, `ISLAND_OVERLAP` or `ON_FURNITURE` warning; Claude will say so. The lock is tied to the piece's set of faces: if editing the cut lines changes the piece's shape, the lock becomes `LOCK_STALE` (still stored but ignored).
 
+### `/edit-artwork <name> <on|off> [--dpi N] [--bleed MM]`
+
+Prints the model's own texture on the pieces. Off by default.
+
+- It needs a model with UVs, otherwise `NO_UV`. A picture also needs its image file; without one a material prints as its flat colour.
+- `--dpi` (72 to 600, default 300): image resolution in the PDF/SVG.
+- `--bleed` (0 to 2 mm, default 1): how far the colours run past cut lines, at most half the gap between pieces. The rest of each glue flap stays blank.
+- The page previews are redrawn if the pages are already packed. Run `/export-pattern` again: a PDF exported earlier does not change by itself.
+
 ### `/qa <name>`
 
 The `print-qa` agent does two things:
 
-1. `project.py qa`: a machine check over the JSON files, independent of the numbers the scripts report themselves: triangle areas and orientation, edge lengths against the mesh × scale, overlap within a piece, overlapping flaps, page overflow, overlapping pieces, narrow corners (< 10°), short edges (< 3 mm), tiny flaps, pairs missing a label.
+1. `project.py qa`: a machine check over the JSON files, independent of the numbers the scripts report themselves: triangle areas and orientation, edge lengths against the mesh × scale, overlap within a piece, overlapping flaps, page overflow, overlapping pieces, narrow corners (< 10°), short edges (< 3 mm), tiny flaps, pairs missing a label, pieces too thin to fold or label. A suggested fix worded as conditional ("if…") has not been tried and may not work.
 2. Looks at each `work/page_NN.png` to catch problems by eye, then confirms them with numbers.
 
 Result: a list of `severity | page | ID | problem | fix command`, with a last line of `PASS` or `FAIL`. Claude only applies a fix command when you agree.
@@ -136,6 +148,8 @@ Result: a list of `severity | page | ID | problem | fix command`, with a last li
 Exports `output/pattern.pdf`, `output/pattern.svg` and `output/pattern_pNN.svg`, then the `assembly-guide` agent writes `output/assembly_guide.md`. The preview and the printout share the same drawing code, so they cannot drift apart. A layout older than the unfold data gives `LAYOUT_STALE`: run `/pack` again.
 
 ### `/model-status <name>`
+
+It also shows whether artwork is on.
 
 The stage reached (`new`, `prepared`, `unfolded`, `packed`, `exported`), the number of pages/pieces/pairs, the number of edits, remaining warnings, stale files, and `next_step`: the command to run next. Use it any time you come back to a project.
 
@@ -184,7 +198,15 @@ An error (`"ok": false`) stops the command and changes nothing. A warning lets y
 | `MESH_CHANGED` | unfold, export | `/unfold <name> --reset` (edits are lost) |
 | `FACE_TOO_LARGE` | unfold | Reduce `--height`, or fix the axis in `/prep` |
 | `FLAT_MODEL` | unfold | The model has no height along Z; try `/prep <name> --up y` |
-| `BLENDER_NOT_FOUND` | prep `--decimate` | Install Blender or use `--blender PATH`, or reduce faces externally |
+| `BLENDER_NOT_FOUND`, `BLENDER_FAILED` | prep with the Blender decimator | Leave out `--decimator blender`/`--blender` to use the built-in one |
+| `BAD_DECIMATE` | prep | Check the number and the decimation flags |
+| `NO_UV` | unfold `--seams uv\|material`, edit-artwork, export | The model has no usable UVs: rerun `/prep`, or use `--seams auto` / turn artwork off |
+| `BAD_SETTING` | edit-artwork | Use a value within the range in the message |
+| `DECIMATE_LIMITED` (warning) | prep | Stopped above the target; the message says when `--drop-uv` would go further |
+| `UV_RELEASED` (warning) | prep | UVs of untextured materials were given up; they keep their flat colour |
+| `UV_DROPPED` (warning) | prep | UVs and materials are gone (Blender or `--drop-uv`) |
+| `UV_SET_MISSING` (warning) | prep | The glTF file lacks the UVs its texture needs; those faces print blank. Export the model again with its UVs |
+| `TEXTURE_MISSING` (warning) | edit-artwork, preview, export | The image is missing, unreadable or over 100 megapixels, so the flat colour is printed. Fix it in the source model and create the project again |
 | `JOIN_*` | edit-seam | See the table under `/edit-seam`; pick another edge |
 | `ID_NOT_FOUND`, `UNKNOWN_ID` | show, edit-* | The ID does not exist; check the preview again |
 | `UP_AXIS_SUSPECT` (warning) | prep | Type the exact command in the message if the model is lying down |
@@ -195,6 +217,7 @@ An error (`"ok": false`) stops the command and changes nothing. A warning lets y
 | `LOCK_STALE` (warning) | pack | The piece changed shape; lock it again with `/edit-layout` |
 | `OUT_OF_MARGIN`, `ISLAND_OVERLAP`, `ON_FURNITURE` (warning) | pack | Caused by a locked piece; move it or `--unlock` |
 | `LABEL_OMITTED` (warning) | preview, export | The label is too small to print; increase `--height` |
+| `ISLAND_TOO_THIN` (QA error) | qa | Follow the suggestion: a larger `--height`, or thicken/remove that part in the source model |
 | `PAIR_UNLABELED`, `ISLAND_UNLABELED` (QA error) | qa | Increase `--height` or join the short edge |
 
 Full list: [CONTRACT.md](CONTRACT.md), sections 5 to 9.

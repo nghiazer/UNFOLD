@@ -5,11 +5,15 @@ description: Normalises a 3D mesh (weld vertices, drop degenerate faces, unify n
 
 # mesh-prep
 
-Command: `.venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y] [--decimate N] [--blender PATH]`
+Command: `.venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y] [--decimate N] [--decimator builtin|blender] [--blender PATH] [--drop-uv]`
 
 - Input: `projects/<name>/input/<file>` (OBJ, STL, glTF/GLB). Output: `work/normalized.obj` (only `v`/`f`, welded, outward normals, source units, Z-up), `work/mesh_report.json`, `work/preview_3d.png` (4 views), and `work/uv_source.json` if the source file has UV/materials.
 - `--weld-epsilon` is relative to the bbox diagonal. `--up y` for Y-up OBJ/STL; glTF is rotated automatically.
-- `--decimate N` needs Blender; without it the error is `BLENDER_NOT_FOUND`. Not needed otherwise.
+- `--decimate N`: reduce to at most N faces. Default `--decimator builtin` (no other software; keeps UVs, materials, borders and topology). `--decimator blender` (implied by `--blender PATH`) drops UVs and materials (`UV_DROPPED`); only it can give `BLENDER_NOT_FOUND`/`BLENDER_FAILED`.
+- `--drop-uv` (built-in only, with `--decimate`): discard UVs and materials first so they cannot limit the reduction. Never add it unasked.
+- `UV_SET_MISSING` (glTF): a material's texture uses a UV set the file does not contain; those faces have no UVs and print blank.
+- Decimation warnings: `DECIMATE_SKIPPED` (already at or below N); `DECIMATE_LIMITED` (stopped above N; the message suggests `--drop-uv` when that would help); `UV_RELEASED` (UVs of materials without an image given up to reach N).
+- Self-intersections created by decimation are not checked; look at `preview_3d.png`.
 - The source unit is unknown until `--height` is chosen at `/unfold`, so this report has no mm.
 
 Reading results: the stdout `summary` first. Main fields in `mesh_report.json`: `watertight`, `winding_consistent`, `boundary_edges`, `non_manifold_edges`, `bodies`, `fixes`, `complexity.level` (`easy` ≤40 planar face groups, `medium` ≤200, `hard` ≤600, `too_many`), `complexity.needs_decimation`.

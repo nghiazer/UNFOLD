@@ -10,9 +10,10 @@ Commands (from the repo root, Windows uses `.venv/Scripts/python.exe`):
 - `scripts/render_preview.py <name>` → `work/unfold_preview.png`, `work/page_NN.png`.
 - `scripts/export_print.py <name>` → `output/pattern.pdf`, `pattern.svg`, `pattern_pNN.svg`. Stale layout: `LAYOUT_STALE` (run `/pack` again).
 - `scripts/project.py island <name> <island_id> [--page N] [--rotate DEG] [--move X Y] [--unlock]`: lock the position/rotation of a piece, then re-pack. `--move` is the absolute lower-left corner on the sheet (mm).
+- `scripts/project.py artwork <name> on|off [--dpi N] [--bleed MM]`: texture under the line work on pages and export (skill `artwork-print`). Run the export again after switching.
 - `scripts/project.py qa <name>` → `{"pass", "issues":[…,"suggestion"]}`.
 
-`layout.json`: `pages[]` (`islands`, `fill_ratio`), `placements[]` (`island`, `page`, `rotation`, `x`, `y`, `w`, `h`, `locked`). Warnings: `OUT_OF_MARGIN`, `ISLAND_OVERLAP`, `LOCK_STALE`; preview/print: `LABEL_OMITTED`. A locked piece is kept even with warnings.
+`layout.json`: `pages[]` (`islands`, `fill_ratio`), `placements[]` (`island`, `page`, `rotation`, `x`, `y`, `w`, `h`, `locked`). Warnings: `OUT_OF_MARGIN`, `ISLAND_OVERLAP`, `LOCK_STALE`; preview/print: `LABEL_OMITTED`, `TEXTURE_MISSING`. QA error `ISLAND_TOO_THIN`: a piece too narrow to fold or label. QA suggestions that were not tried in memory are worded as conditional. A locked piece is kept even with warnings.
 
 Print standards: `.claude/rules/print-standards.md`. Preview and print share one drawing source, so they cannot disagree.
 
