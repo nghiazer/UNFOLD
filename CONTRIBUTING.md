@@ -1,17 +1,17 @@
-# Đóng góp cho UNFOLD
+# Contributing to UNFOLD
 
-Cảm ơn bạn quan tâm. Tài liệu này dành cho người muốn sửa code, thêm tính năng hoặc báo lỗi.
+Thank you for your interest. This document is for people who want to change code, add features or report bugs.
 
-## Báo lỗi
+## Reporting bugs
 
-Mở issue kèm:
+Open an issue with:
 
-- lệnh đã chạy và nguyên object JSON ở stdout (hoặc `error.code`, `error.message`);
-- kết quả `project.py status <ten>`;
-- file 3D gây lỗi nếu bạn có quyền chia sẻ nó, hoặc mô tả (định dạng, số mặt, nguồn);
-- ảnh `work/page_NN.png` hoặc `work/unfold_preview.png` nếu lỗi nằm ở bản in.
+- the command you ran and the full JSON object from stdout (or `error.code` and `error.message`);
+- the output of `project.py status <name>`;
+- the 3D file that triggers the bug if you may share it, or a description (format, face count, source);
+- the `work/page_NN.png` or `work/unfold_preview.png` image if the problem is in the printout.
 
-## Môi trường phát triển
+## Development environment
 
 ```bash
 python3 -m venv .venv
@@ -19,56 +19,56 @@ python3 -m venv .venv
 .venv/bin/python -m pytest tests -q
 ```
 
-Toàn bộ test phải qua trước khi gửi thay đổi (mất vài phút). Test dùng `UNFOLD_PROJECTS_DIR` trỏ tới thư mục tạm nên không đụng `projects/`.
+All tests must pass before you submit a change (they take a few minutes). Tests use `UNFOLD_PROJECTS_DIR` pointing at a temporary folder, so they do not touch `projects/`.
 
-## Hợp đồng trước, code sau
+## Contract first, code second
 
-[`docs/CONTRACT.md`](docs/CONTRACT.md) là nguồn chân lý cho giao tiếp giữa các script: cờ CLI, tên file, trường JSON, mã lỗi, quy ước toạ độ. Khi thay đổi bất cứ thứ gì trong số đó:
+[`docs/CONTRACT.md`](docs/CONTRACT.md) is the source of truth for how the scripts talk to each other: CLI flags, file names, JSON fields, error codes, coordinate conventions. When you change any of these:
 
-1. Sửa `CONTRACT.md` trước.
-2. Sửa code theo.
-3. Thêm hoặc sửa test.
-4. Cập nhật tài liệu cho Claude nếu hành vi người dùng thấy bị đổi: `CLAUDE.md`, `.claude/commands/`, `.claude/agents/`, `.claude/skills/`, `.claude/rules/`.
-5. Cập nhật `README.md` và `docs/` nếu cần.
+1. Edit `CONTRACT.md` first.
+2. Change the code to match.
+3. Add or update tests.
+4. Update the documentation for Claude if behavior visible to the user changes: `CLAUDE.md`, `.claude/commands/`, `.claude/agents/`, `.claude/skills/`, `.claude/rules/`.
+5. Update `README.md` and `docs/` if needed.
 
-Đừng để code và hợp đồng lệch nhau trong im lặng.
+Never let the code and the contract drift apart silently.
 
-## Quy ước code
+## Code conventions
 
-- Python 3.10+, `pathlib`, UTF-8 mọi nơi.
-- Code, tên biến, khoá JSON bằng tiếng Anh; chuỗi `message` cho người dùng bằng tiếng Việt.
-- Mỗi script: `main(argv: list[str] | None = None) -> int` cho CLI và một `run(...)` thuần ném `common.UnfoldError(code, message, details)`. Dùng `common.cli` để gói giao thức stdout.
-- Stdout: đúng **một** object JSON, ngắn, không đổ danh sách đỉnh/mặt. Log ra stderr.
-- Ghi JSON qua `common.write_json` (nguyên tử, indent 2, `ensure_ascii=False`).
-- Lệnh lỗi để `state.json` nguyên từng byte: chỉ ghi state sau khi mọi bước thành công.
-- Tất định: không dùng ngẫu nhiên không seed, không phụ thuộc thứ tự của `set`/`dict` khi sinh kết quả. Chạy lại phải ra đúng từng byte.
-- Không phá các bất biến trong [`.claude/rules/geometry-invariants.md`](.claude/rules/geometry-invariants.md). Có test cho từng bất biến trong `tests/test_invariants.py`.
-- `project.py` import các script khác bên trong hàm (lazy), để `status`/`show` chạy nhanh.
+- Python 3.10+, `pathlib`, UTF-8 everywhere.
+- Code, variable names, JSON keys and user-facing `message` strings are all in English.
+- Each script has `main(argv: list[str] | None = None) -> int` for the CLI and a pure `run(...)` that raises `common.UnfoldError(code, message, details)`. Use `common.cli` to wrap the stdout protocol.
+- Stdout: exactly **one** JSON object, short, never dumping vertex/face lists. Logs go to stderr.
+- Write JSON through `common.write_json` (atomic, indent 2, `ensure_ascii=False`).
+- A failing command leaves `state.json` byte-for-byte unchanged: write state only after every step has succeeded.
+- Deterministic: no unseeded randomness, no dependence on `set`/`dict` ordering when producing results. A rerun must produce identical bytes.
+- Do not break the invariants in [`.claude/rules/geometry-invariants.md`](.claude/rules/geometry-invariants.md). Each invariant has a test in `tests/test_invariants.py`.
+- `project.py` imports the other scripts inside functions (lazily) so that `status`/`show` run fast.
 
-## Test
+## Tests
 
-| File | Kiểm tra |
+| File | What it checks |
 |---|---|
-| `tests/test_invariants.py` | Bất biến hình học, giao thức stdout, state, override, xếp trang, xuất bản in |
-| `tests/test_labels.py` | Mọi cặp và mảnh đều có nhãn trên bản in |
-| `tests/test_flap_room.py` | Tai dán tự thu nhỏ, vát, tự ẩn |
-| `tests/test_up_axis.py` | Cảnh báo trục lên `UP_AXIS_SUSPECT` |
-| `tests/test_guard.py` | Hook chặn ghi vào `input/` |
+| `tests/test_invariants.py` | Geometry invariants, stdout protocol, state, overrides, page packing, pattern export |
+| `tests/test_labels.py` | Every pair and piece has a label on the printout |
+| `tests/test_flap_room.py` | Flaps shrink, trim and hide themselves |
+| `tests/test_up_axis.py` | The `UP_AXIS_SUSPECT` up-axis warning |
+| `tests/test_guard.py` | The hook that blocks writes to `input/` |
 
-Lưới mẫu ở `tests/fixtures/` (cube, tetrahedron, house, l_shape) được sinh bởi `scripts/sample_meshes.py`. Lỗi tìm thấy trên mô hình thật nên được tái hiện bằng một lưới tổng hợp nhỏ trong test, không commit mô hình gốc.
+The sample meshes in `tests/fixtures/` (cube, tetrahedron, house, l_shape) are generated by `scripts/sample_meshes.py`. A bug found on a real model should be reproduced with a small synthetic mesh in a test; do not commit the original model.
 
-## Thêm lệnh slash hoặc agent
+## Adding a slash command or agent
 
-- Lệnh: thêm `.claude/commands/<ten>.md` với frontmatter `description`, `argument-hint`, `allowed-tools` (chỉ đúng script cần). Giữ khung mở đầu chung của các lệnh khác: không tự tính số, không sửa `state.json`/`work/`, thiếu tham số thì hỏi, `ok: false` thì báo và dừng. Tránh trùng tên lệnh có sẵn của Claude Code (vì thế mới có `/export-pattern` và `/model-status`).
-- Agent: thêm `.claude/agents/<ten>.md` với `name`, `description`, `tools` tối thiểu, `model`. Agent chỉ đọc thì đừng cho `Write`.
-- Script mới cần chạy không hỏi quyền: thêm vào `permissions.allow` trong `.claude/settings.json`, cả dạng macOS/Linux lẫn Windows.
+- Command: add `.claude/commands/<name>.md` with the frontmatter `description`, `argument-hint`, `allowed-tools` (only the scripts it needs). Keep the common opening block used by the other commands: do not compute numbers yourself, do not edit `state.json`/`work/`, ask when a parameter is missing, report and stop on `ok: false`. Avoid names that clash with built-in Claude Code commands (which is why `/export-pattern` and `/model-status` exist).
+- Agent: add `.claude/agents/<name>.md` with `name`, `description`, minimal `tools`, `model`. A read-only agent should not get `Write`.
+- A new script that must run without a permission prompt: add it to `permissions.allow` in `.claude/settings.json`, in both the macOS/Linux and Windows forms.
 
-## Mô hình 3D trong repo
+## 3D models in the repo
 
-- `projects/*/work/` và `projects/*/output/` bị `.gitignore` bỏ qua (sinh lại được), trừ `projects/demo_l_shape/` được giữ đầy đủ làm ví dụ.
-- Chỉ commit file 3D bạn có quyền phân phối (tự làm, CC0 hoặc giấy phép cho phép), và ghi rõ nguồn và giấy phép. Không commit mô hình trích từ game hay sản phẩm thương mại.
+- `projects/*/work/` and `projects/*/output/` are ignored by `.gitignore` (they can be regenerated), except `projects/demo_l_shape/`, which is kept in full as an example.
+- Only commit 3D files you have the right to distribute (your own work, CC0, or a license that allows it), and state the source and license. Do not commit models extracted from games or commercial products.
 
-## Commit và pull request
+## Commits and pull requests
 
-- Một thay đổi logic một commit, thông điệp nói rõ vấn đề và cách sửa.
-- Mô tả PR: vấn đề, cách giải, test đã thêm, tác động tới hợp đồng (nếu có).
+- One logical change per commit; the message states the problem and the fix.
+- PR description: the problem, the solution, the tests added, and the impact on the contract (if any).

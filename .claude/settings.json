@@ -45,7 +45,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/guard_input.py\"; if [ -f \"$f\" ]; then exec python3 \"$f\"; else echo \"guard_input: không thấy $f, bỏ qua (cho phép).\" >&2; exit 0; fi"
+            "command": "f=\"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/guard_input.py\"; if [ -f \"$f\" ]; then exec python3 \"$f\"; else echo \"guard_input: $f not found, skipping (allowed).\" >&2; exit 0; fi"
           }
         ]
       }

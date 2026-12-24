@@ -1,17 +1,17 @@
 ---
-description: "Cắt, nối hoặc trả về tự động cho một cạnh"
-argument-hint: "<ten> <cut|join|auto> <edge_id>"
+description: "Cut, join or return an edge to automatic"
+argument-hint: "<name> <cut|join|auto> <edge_id>"
 allowed-tools: Bash(.venv/bin/python scripts/project.py:*), Bash(.venv/Scripts/python.exe scripts/project.py:*), Read
 ---
 
-Quy ước: gọi Python bằng `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`) từ thư mục gốc repo. Không tự tính số; không sửa `state.json` hay `work/`. Tham số người dùng: $ARGUMENTS. Thiếu tham số bắt buộc thì hỏi lại, không đoán. Nếu stdout có `"ok": false`: báo `error.code` và `error.message`, nêu cách xử lý theo `docs/CONTRACT.md`, dừng.
+Conventions: call Python as `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`) from the repo root. Do not compute numbers yourself; do not edit `state.json` or `work/`. User arguments: $ARGUMENTS. If a required argument is missing, ask; do not guess. If stdout has `"ok": false`: report `error.code` and `error.message`, give the fix per `docs/CONTRACT.md`, and stop.
 
-1. Cần đủ ba tham số: tên, hành động `cut|join|auto`, ID cạnh (`E012`; pair ID `P003` cũng được). Thiếu hoặc sai hành động thì hỏi lại.
-2. Chạy `scripts/project.py seam <ten> <cut|join|auto> <edge_id>`. `auto` gỡ override của cạnh đó.
-3. Khi `ok`: báo `stats.islands` trước/sau (lấy trước bằng `project.py status` nếu cần so), cảnh báo mới (đặc biệt `FLAP_OVERLAP`). Nếu đã có layout thì pack và preview đã tự chạy lại; đề xuất xem `work/unfold_preview.png` hoặc `/qa <ten>`.
-4. Khi `ok: false`, **báo ngay**, state không đổi:
-   - `JOIN_OVERLAP`: nối sẽ làm các mặt chồng nhau trên 2D; nêu cạnh và các cặp mặt trong `details`, nói rằng không nối được.
-   - `JOIN_CYCLE`: nối tạo vòng không phẳng được.
-   - `JOIN_TOO_LARGE`: mảnh sẽ vượt khổ giấy.
-   - `JOIN_INVALID`: cạnh biên hoặc non-manifold.
-   Đề xuất cạnh khác hoặc giữ nguyên; không thử lại cùng lệnh.
+1. All three arguments are required: name, action `cut|join|auto`, edge ID (`E012`; pair ID `P003` also works). Ask if missing or the action is wrong.
+2. Run `scripts/project.py seam <name> <cut|join|auto> <edge_id>`. `auto` removes the override on that edge.
+3. On `ok`: report `stats.islands` before/after (get the earlier value with `project.py status` if needed), and new warnings (especially `FLAP_OVERLAP`). If a layout exists, pack and preview were re-run automatically; suggest looking at `work/unfold_preview.png` or `/qa <name>`.
+4. On `ok: false`, **report immediately**; state is unchanged:
+   - `JOIN_OVERLAP`: joining would make faces overlap in 2D; give the edge and the face pairs from `details`, and say it cannot be joined.
+   - `JOIN_CYCLE`: joining creates a loop that cannot be flattened.
+   - `JOIN_TOO_LARGE`: the piece would exceed the paper size.
+   - `JOIN_INVALID`: boundary or non-manifold edge.
+   Suggest another edge or leave it; do not retry the same command.

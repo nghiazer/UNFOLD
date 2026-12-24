@@ -1,85 +1,85 @@
-# Hướng dẫn lắp ráp: din097
+# Assembly guide: din097
 
-## Tổng quan
+## Overview
 
-- Số mảnh: 13 (I1 đến I13), 2 trang A4, 192 cặp mép dán (P001 đến P192), 323 đường gập nhìn thấy (204 gập lồi, 119 gập lõm).
-- Chiều cao mô hình: 150.0 mm. Tai dán rộng 5.0 mm, không có tai dán ẩn.
-- Lưới hở: 10 thân rời nhau, 34 cạnh biên. Lắp từng thân riêng, rồi đặt ghép lại theo ảnh `work/preview_3d.png`.
-- Chiều pháp tuyến của 4 mảnh lưới hở được đoán theo quy tắc "hướng ra xa tâm"; nhìn `work/preview_3d.png`, mặt cam là mặt trong. Nếu thấy mặt in nằm bên trong thì báo lại trước khi cắt.
+- Number of pieces: 13 (I1 to I13), 2 A4 pages, 192 glue seam pairs (P001 to P192), 323 visible fold lines (204 mountain folds, 119 valley folds).
+- Model height: 150.0 mm. Glue flaps are 5.0 mm wide, with no hidden glue flaps.
+- Open mesh: 10 separate bodies, 34 boundary edges. Assemble each body separately, then fit them together following the image `work/preview_3d.png`.
+- The normal direction of 4 open-mesh pieces was guessed with the "pointing away from the centre" rule; in `work/preview_3d.png`, the orange face is the inside face. If you see the printed face on the inside, report it before cutting.
 
-Các thân:
+The bodies:
 
-| Thân | Mảnh | Trang | Cặp mép dán |
+| Body | Pieces | Page | Glue seam pairs |
 |---|---|---|---|
-| A (thân chính) | I1, I2, I3, I4 | I1 và I4 trang 1; I2 và I3 trang 2 | 178 |
-| B | I7 | 1 | 5 (P188 đến P192) |
-| C | I8 | 1 | 5 (P179 đến P183) |
-| D | I9 | 1 | 4 (P184 đến P187) |
-| E đến J | I5, I6, I10, I11, I12, I13 | 1 | 0 (không có mép dán) |
+| A (main body) | I1, I2, I3, I4 | I1 and I4 on page 1; I2 and I3 on page 2 | 178 |
+| B | I7 | 1 | 5 (P188 to P192) |
+| C | I8 | 1 | 5 (P179 to P183) |
+| D | I9 | 1 | 4 (P184 to P187) |
+| E to J | I5, I6, I10, I11, I12, I13 | 1 | 0 (no glue seams) |
 
-## Chuẩn bị
+## Preparation
 
-- Giấy: 200 gsm (khoảng giữa 160-200 gsm cho mô hình nhỏ và 200-250 gsm cho nhiều mặt phẳng). Thân A có 4 mảnh và 178 cặp mép nên nên dùng 200 gsm để mảnh giữ dáng.
-- In ở 100% (Actual size), tắt "Fit to page". Đo thước 50 mm trên mỗi trang; lệch nghĩa là máy in đã co giãn, in lại.
-- Rạch đường gập nhẹ bằng bút bi hết mực hoặc dao rạch, theo thước, trước khi cắt. Chỉ rạch trên mặt in, không xuyên giấy.
-- Cắt theo nét liền (đen). Tai dán cắt theo ba cạnh tự do; cạnh gốc tai dán là đường gập.
-- Keo: keo dán giấy đặc (PVA đặc) hoặc keo nến mỏng cho mép dài; tai dán chỉ rộng 5.0 mm nên bôi keo mỏng, không tràn. Cặp mép ngắn (dưới 5 mm) dùng kẹp nhỏ hoặc nhíp ép.
-- Chuẩn bị thêm: nhíp, tăm, kẹp giấy nhỏ, thước kim loại.
-- I1 (trang 1) và I2 (trang 2) nằm ở hai trang khác nhau; cặp P169 nối chúng, nên cắt cả hai trang trước khi dán.
+- Paper: 200 gsm (between the 160-200 gsm for a small model and the 200-250 gsm for many flat faces). Body A has 4 pieces and 178 seam pairs, so use 200 gsm so the pieces keep their shape.
+- Print at 100% (Actual size) with "Fit to page" turned off. Measure the 50 mm ruler on every page; any deviation means the printer scaled the output, so print again.
+- Lightly score the fold lines with a dried-out ballpoint pen or a scoring knife, along a ruler, before cutting. Score only on the printed side, without cutting through the paper.
+- Cut along the solid lines (black). Cut the glue flaps along their three free edges; the flap's base edge is a fold line.
+- Glue: thick paper glue (thick PVA) or thin candle-wax-free craft glue for the long edges; the glue flaps are only 5.0 mm wide, so apply glue thinly, without overflow. For short seam pairs (under 5 mm) press with a small clip or tweezers.
+- Also prepare: tweezers, toothpicks, small paper clips, a metal ruler.
+- I1 (page 1) and I2 (page 2) are on two different pages; pair P169 joins them, so cut out both pages before gluing.
 
-## Gập
+## Folding
 
-Làm trước khi dán, trong từng mảnh. Nhìn từ mặt in: gập lồi (nét chấm gạch) nhô lên về phía bạn; gập lõm (nét đứt đều) lõm xuống. Gập góc lớn trước, rồi giảm dần. Đường có `angle_deg` dưới 3 độ không vẽ (phẳng), bỏ qua.
+Do this before gluing, within each piece. Seen from the printed side: a mountain fold (dash-dot line) rises toward you; a valley fold (evenly dashed line) dips away. Fold the large angles first, then decreasing. Lines with `angle_deg` under 3 degrees are not drawn (flat); ignore them.
 
-| Mảnh | Gập lồi | Gập lõm | Các đường góc lớn nhất (gập trước) |
+| Piece | Mountain folds | Valley folds | Largest-angle lines (fold first) |
 |---|---|---|---|
-| I1 | 78 | 54 | E039 lõm 124.3 độ, E436 lồi 112.4, E510 lồi 110.2, E432 lồi 98.6 |
-| I2 | 54 | 33 | E236 lồi 127.8, E522 lồi 110.2, E399 lồi 100.2, E402 lồi 94.8 |
-| I3 | 33 | 17 | E243 lõm 118.1, E445 lồi 115.0, E447 lồi 109.1, E175 lồi 105.8 |
-| I4 | 11 | 10 | E520 lồi 110.2, E343 lồi 95.2, E332 lồi 88.0, E341 lồi 84.2 |
-| I5 | 7 | 0 | E533 lồi 81.0, E527 lồi 35.1, E586 lồi 28.8, E532 lồi 27.0 |
-| I6 | 3 | 0 | E550 lồi 80.1, E551 lồi 17.5, E548 lồi 17.5 |
-| I7 | 6 | 1 | E574 lồi 157.8, E572 lồi 64.5, E568 lồi 48.8, E571 lồi 31.0 |
-| I8 | 6 | 1 | E534 lồi 121.8, E544 lồi 48.7, E539 lồi 38.3, E545 lồi 31.0 |
-| I9 | 4 | 1 | E557 lồi 125.3, E556 lồi 105.4, E562 lồi 30.4, E558 lồi 13.0 |
-| I12 | 1 | 1 | E596 lồi 16.4, E594 lõm 6.5 |
-| I13 | 1 | 1 | E602 lồi 16.4, E601 lõm 6.5 |
-| I10, I11 | 0 | 0 | không có đường gập (mỗi mảnh 2 mặt phẳng) |
+| I1 | 78 | 54 | E039 valley 124.3 degrees, E436 mountain 112.4, E510 mountain 110.2, E432 mountain 98.6 |
+| I2 | 54 | 33 | E236 mountain 127.8, E522 mountain 110.2, E399 mountain 100.2, E402 mountain 94.8 |
+| I3 | 33 | 17 | E243 valley 118.1, E445 mountain 115.0, E447 mountain 109.1, E175 mountain 105.8 |
+| I4 | 11 | 10 | E520 mountain 110.2, E343 mountain 95.2, E332 mountain 88.0, E341 mountain 84.2 |
+| I5 | 7 | 0 | E533 mountain 81.0, E527 mountain 35.1, E586 mountain 28.8, E532 mountain 27.0 |
+| I6 | 3 | 0 | E550 mountain 80.1, E551 mountain 17.5, E548 mountain 17.5 |
+| I7 | 6 | 1 | E574 mountain 157.8, E572 mountain 64.5, E568 mountain 48.8, E571 mountain 31.0 |
+| I8 | 6 | 1 | E534 mountain 121.8, E544 mountain 48.7, E539 mountain 38.3, E545 mountain 31.0 |
+| I9 | 4 | 1 | E557 mountain 125.3, E556 mountain 105.4, E562 mountain 30.4, E558 mountain 13.0 |
+| I12 | 1 | 1 | E596 mountain 16.4, E594 valley 6.5 |
+| I13 | 1 | 1 | E602 mountain 16.4, E601 valley 6.5 |
+| I10, I11 | 0 | 0 | no fold lines (each piece is 2 flat faces) |
 
-Mã E chỉ có trong `work/unfold_preview.png`, không in trên giấy; trên giấy hãy tìm theo độ lớn góc và vị trí trong preview. Số lượng gập của I1 (132) và I2 (87) lớn: gập theo từng cụm, đối chiếu preview sau mỗi cụm.
+E codes appear only in `work/unfold_preview.png` and are not printed on the paper; on paper, find the lines by angle size and position in the preview. I1 (132) and I2 (87) have a large number of folds: fold them cluster by cluster, checking against the preview after each cluster.
 
-## Thứ tự dán
+## Gluing order
 
-### Thân A (I1, I2, I3, I4)
+### Body A (I1, I2, I3, I4)
 
-Bắt đầu từ I1 (diện tích lớn nhất, 13024.5 mm2), sau đó thêm I2 (28 cặp chung với I1), I3 (28 cặp chung với I2), I4 (13 cặp chung với I1). Mỗi mảnh được tạo hình riêng (mép trong mảnh) trước khi nối mảnh khác. Với cặp giữa hai mảnh, "tai Ix" cho biết tai dán nằm ở mảnh nào.
+Start with I1 (largest area, 13024.5 mm2), then add I2 (28 pairs shared with I1), I3 (28 pairs shared with I2), I4 (13 pairs shared with I1). Form each piece on its own (edges within the piece) before joining another piece. For a pair between two pieces, "flap Ix" tells you which piece the glue flap is on.
 
-1. I1 tự khép: dán 59 mép trong mảnh, tai nằm ở chính I1: P010 (8.7 mm), P011 (8.2 mm), P012 (7.8 mm), P013 (13.2 mm), P014 (15.0 mm), P015 (11.3 mm), P016 (14.9 mm), P017 (15.5 mm), P018 (19.6 mm), P019 (13.7 mm), P020 (20.5 mm), P037 (5.0 mm), P039 (9.9 mm), P040 (21.0 mm), P041 (2.5 mm), P042 (8.6 mm), P043 (14.3 mm), P044 (2.4 mm), P045 (3.2 mm), P046 (9.9 mm), P047 (6.5 mm), P048 (7.6 mm), P051 (23.3 mm), P052 (5.1 mm), P077 (14.9 mm), P078 (21.4 mm), P079 (12.4 mm), P080 (20.4 mm), P103 (7.8 mm), P104 (7.7 mm), P105 (18.9 mm), P106 (8.1 mm), P107 (7.2 mm), P108 (4.2 mm), P109 (5.4 mm), P110 (8.3 mm), P111 (5.7 mm), P112 (6.7 mm), P113 (8.4 mm), P114 (5.9 mm), P115 (4.4 mm), P125 (7.7 mm), P138 (14.6 mm), P139 (15.7 mm), P140 (3.4 mm), P141 (8.6 mm), P142 (6.6 mm), P143 (6.5 mm), P144 (10.0 mm), P153 (8.8 mm), P154 (6.2 mm), P155 (5.4 mm), P156 (17.6 mm), P157 (3.0 mm), P158 (11.3 mm), P159 (8.2 mm), P160 (25.5 mm), P175 (6.6 mm), P176 (9.7 mm).
-2. I2 tự khép: 24 mép, tai ở I2: P028 (17.2 mm), P030 (20.4 mm), P031 (21.4 mm), P032 (20.5 mm), P033 (9.0 mm), P036 (3.1 mm), P069 (7.4 mm), P081 (11.2 mm), P082 (5.0 mm), P086 (5.5 mm), P098 (11.2 mm), P126 (3.2 mm), P127 (5.7 mm), P128 (3.4 mm), P129 (3.0 mm), P130 (6.6 mm), P131 (6.6 mm), P132 (10.2 mm), P133 (6.4 mm), P134 (8.8 mm), P135 (6.1 mm), P145 (8.6 mm), P146 (5.4 mm), P178 (9.7 mm).
-3. I3 tự khép: 13 mép, tai ở I3: P059 (11.6 mm), P062 (11.2 mm), P084 (13.9 mm), P088 (14.3 mm), P090 (11.3 mm), P094 (12.0 mm), P102 (9.7 mm), P148 (17.5 mm), P149 (22.8 mm), P150 (26.3 mm), P151 (20.9 mm), P152 (24.0 mm), P166 (13.0 mm).
-4. I4 tự khép: 9 mép, tai ở I4: P071 (5.9 mm), P116 (14.4 mm), P117 (18.7 mm), P121 (7.6 mm), P122 (8.3 mm), P124 (5.5 mm), P164 (5.7 mm), P165 (6.2 mm), P177 (8.4 mm).
-5. Gắn I2 vào I1 (28 cặp). Bắt đầu bằng cặp dài P003 (32.7 mm, tai I2), rồi các cặp còn lại: P001 (8.9 mm, tai I2), P002 (13.9 mm, tai I1), P003 (32.7 mm, tai I2), P004 (10.2 mm, tai I2), P005 (14.6 mm, tai I2), P006 (12.6 mm, tai I1), P021 (10.0 mm, tai I2), P022 (21.6 mm, tai I2), P023 (10.0 mm, tai I2), P024 (14.6 mm, tai I1), P025 (15.7 mm, tai I1), P026 (10.2 mm, tai I1), P027 (12.5 mm, tai I1), P029 (17.4 mm, tai I1), P034 (15.0 mm, tai I2), P035 (21.0 mm, tai I2), P038 (24.7 mm, tai I1), P049 (17.4 mm, tai I2), P050 (7.6 mm, tai I2), P053 (12.5 mm, tai I2), P054 (20.5 mm, tai I1), P055 (21.9 mm, tai I1), P067 (20.0 mm, tai I2), P068 (15.9 mm, tai I2), P136 (24.8 mm, tai I2, phẳng), P137 (10.2 mm, tai I1), P169 (26.4 mm, tai I1), P172 (25.1 mm, tai I1). Lưu ý: P169 nối hai trang khác nhau (I1 trang 1, I2 trang 2); P136 là cặp phẳng (không có đường gập); P023 là mép trong cây cắt giữa hai mảnh này.
-6. Gắn I3 vào I2 (28 cặp). Bắt đầu bằng cặp dài P009 (32.7 mm, tai I3), P101 (26.3 mm, tai I3), rồi: P007 (8.9 mm, tai I3), P008 (14.9 mm, tai I3), P009 (32.7 mm, tai I3), P056 (16.2 mm, tai I3), P057 (8.1 mm, tai I2), P058 (20.3 mm, tai I3), P060 (20.6 mm, tai I3), P061 (14.1 mm, tai I3), P063 (19.3 mm, tai I3), P064 (14.1 mm, tai I2), P065 (11.3 mm, tai I3), P066 (20.3 mm, tai I3), P083 (19.0 mm, tai I2), P085 (14.4 mm, tai I3), P087 (2.6 mm, tai I3), P092 (10.2 mm, tai I2), P093 (9.7 mm, tai I2), P095 (11.6 mm, tai I3), P096 (14.7 mm, tai I3), P097 (4.4 mm, tai I3), P099 (3.0 mm, tai I2), P100 (6.7 mm, tai I2), P101 (26.3 mm, tai I3), P147 (10.2 mm, tai I3), P167 (7.7 mm, tai I3, phẳng), P170 (21.0 mm, tai I2), P173 (22.8 mm, tai I3), P174 (17.5 mm, tai I3). P167 là cặp phẳng.
-7. Gắn I4 vào I1 (13 cặp). Bắt đầu bằng P070 (22.5 mm, tai I4), rồi: P070 (22.5 mm, tai I4), P072 (16.0 mm, tai I4), P073 (16.7 mm, tai I4), P074 (20.8 mm, tai I4, phẳng), P075 (13.5 mm, tai I4), P076 (15.9 mm, tai I4, phẳng), P118 (13.5 mm, tai I4, phẳng), P119 (6.4 mm, tai I1), P120 (7.6 mm, tai I1), P123 (4.4 mm, tai I4), P161 (3.7 mm, tai I4), P162 (4.6 mm, tai I4), P163 (16.5 mm, tai I4). P074, P076, P118 là cặp phẳng.
-8. Khép vòng I1 với I3 (4 cặp), dán ba cặp đầu theo thứ tự: P168 (24.0 mm, tai I1), P171 (22.8 mm, tai I3), P089 (4.7 mm, tai I1). Cặp thứ tư P091 để cuối cùng (xem mục sau).
+1. Close I1 on its own: glue 59 edges within the piece, flaps on I1 itself: P010 (8.7 mm), P011 (8.2 mm), P012 (7.8 mm), P013 (13.2 mm), P014 (15.0 mm), P015 (11.3 mm), P016 (14.9 mm), P017 (15.5 mm), P018 (19.6 mm), P019 (13.7 mm), P020 (20.5 mm), P037 (5.0 mm), P039 (9.9 mm), P040 (21.0 mm), P041 (2.5 mm), P042 (8.6 mm), P043 (14.3 mm), P044 (2.4 mm), P045 (3.2 mm), P046 (9.9 mm), P047 (6.5 mm), P048 (7.6 mm), P051 (23.3 mm), P052 (5.1 mm), P077 (14.9 mm), P078 (21.4 mm), P079 (12.4 mm), P080 (20.4 mm), P103 (7.8 mm), P104 (7.7 mm), P105 (18.9 mm), P106 (8.1 mm), P107 (7.2 mm), P108 (4.2 mm), P109 (5.4 mm), P110 (8.3 mm), P111 (5.7 mm), P112 (6.7 mm), P113 (8.4 mm), P114 (5.9 mm), P115 (4.4 mm), P125 (7.7 mm), P138 (14.6 mm), P139 (15.7 mm), P140 (3.4 mm), P141 (8.6 mm), P142 (6.6 mm), P143 (6.5 mm), P144 (10.0 mm), P153 (8.8 mm), P154 (6.2 mm), P155 (5.4 mm), P156 (17.6 mm), P157 (3.0 mm), P158 (11.3 mm), P159 (8.2 mm), P160 (25.5 mm), P175 (6.6 mm), P176 (9.7 mm).
+2. Close I2 on its own: 24 edges, flaps on I2: P028 (17.2 mm), P030 (20.4 mm), P031 (21.4 mm), P032 (20.5 mm), P033 (9.0 mm), P036 (3.1 mm), P069 (7.4 mm), P081 (11.2 mm), P082 (5.0 mm), P086 (5.5 mm), P098 (11.2 mm), P126 (3.2 mm), P127 (5.7 mm), P128 (3.4 mm), P129 (3.0 mm), P130 (6.6 mm), P131 (6.6 mm), P132 (10.2 mm), P133 (6.4 mm), P134 (8.8 mm), P135 (6.1 mm), P145 (8.6 mm), P146 (5.4 mm), P178 (9.7 mm).
+3. Close I3 on its own: 13 edges, flaps on I3: P059 (11.6 mm), P062 (11.2 mm), P084 (13.9 mm), P088 (14.3 mm), P090 (11.3 mm), P094 (12.0 mm), P102 (9.7 mm), P148 (17.5 mm), P149 (22.8 mm), P150 (26.3 mm), P151 (20.9 mm), P152 (24.0 mm), P166 (13.0 mm).
+4. Close I4 on its own: 9 edges, flaps on I4: P071 (5.9 mm), P116 (14.4 mm), P117 (18.7 mm), P121 (7.6 mm), P122 (8.3 mm), P124 (5.5 mm), P164 (5.7 mm), P165 (6.2 mm), P177 (8.4 mm).
+5. Attach I2 to I1 (28 pairs). Start with the long pair P003 (32.7 mm, flap I2), then the remaining pairs: P001 (8.9 mm, flap I2), P002 (13.9 mm, flap I1), P003 (32.7 mm, flap I2), P004 (10.2 mm, flap I2), P005 (14.6 mm, flap I2), P006 (12.6 mm, flap I1), P021 (10.0 mm, flap I2), P022 (21.6 mm, flap I2), P023 (10.0 mm, flap I2), P024 (14.6 mm, flap I1), P025 (15.7 mm, flap I1), P026 (10.2 mm, flap I1), P027 (12.5 mm, flap I1), P029 (17.4 mm, flap I1), P034 (15.0 mm, flap I2), P035 (21.0 mm, flap I2), P038 (24.7 mm, flap I1), P049 (17.4 mm, flap I2), P050 (7.6 mm, flap I2), P053 (12.5 mm, flap I2), P054 (20.5 mm, flap I1), P055 (21.9 mm, flap I1), P067 (20.0 mm, flap I2), P068 (15.9 mm, flap I2), P136 (24.8 mm, flap I2, flat), P137 (10.2 mm, flap I1), P169 (26.4 mm, flap I1), P172 (25.1 mm, flap I1). Note: P169 joins two different pages (I1 on page 1, I2 on page 2); P136 is a flat pair (no fold line); P023 is an inner edge of the cut tree between these two pieces.
+6. Attach I3 to I2 (28 pairs). Start with the long pair P009 (32.7 mm, flap I3), P101 (26.3 mm, flap I3), then: P007 (8.9 mm, flap I3), P008 (14.9 mm, flap I3), P009 (32.7 mm, flap I3), P056 (16.2 mm, flap I3), P057 (8.1 mm, flap I2), P058 (20.3 mm, flap I3), P060 (20.6 mm, flap I3), P061 (14.1 mm, flap I3), P063 (19.3 mm, flap I3), P064 (14.1 mm, flap I2), P065 (11.3 mm, flap I3), P066 (20.3 mm, flap I3), P083 (19.0 mm, flap I2), P085 (14.4 mm, flap I3), P087 (2.6 mm, flap I3), P092 (10.2 mm, flap I2), P093 (9.7 mm, flap I2), P095 (11.6 mm, flap I3), P096 (14.7 mm, flap I3), P097 (4.4 mm, flap I3), P099 (3.0 mm, flap I2), P100 (6.7 mm, flap I2), P101 (26.3 mm, flap I3), P147 (10.2 mm, flap I3), P167 (7.7 mm, flap I3, flat), P170 (21.0 mm, flap I2), P173 (22.8 mm, flap I3), P174 (17.5 mm, flap I3). P167 is a flat pair.
+7. Attach I4 to I1 (13 pairs). Start with P070 (22.5 mm, flap I4), then: P070 (22.5 mm, flap I4), P072 (16.0 mm, flap I4), P073 (16.7 mm, flap I4), P074 (20.8 mm, flap I4, flat), P075 (13.5 mm, flap I4), P076 (15.9 mm, flap I4, flat), P118 (13.5 mm, flap I4, flat), P119 (6.4 mm, flap I1), P120 (7.6 mm, flap I1), P123 (4.4 mm, flap I4), P161 (3.7 mm, flap I4), P162 (4.6 mm, flap I4), P163 (16.5 mm, flap I4). P074, P076, P118 are flat pairs.
+8. Close the ring of I1 with I3 (4 pairs), gluing the first three in this order: P168 (24.0 mm, flap I1), P171 (22.8 mm, flap I3), P089 (4.7 mm, flap I1). Leave the fourth pair P091 for last (see the next section).
 
-### Các thân rời
+### The separate bodies
 
-9. Thân B (I7), tự khép 5 mép, tai ở I7: P188 (8.1 mm), P189 (6.1 mm), P190 (8.9 mm), P191 (16.0 mm), P192 (8.0 mm). Gập E574 (157.8 độ) kỹ trước khi dán.
-10. Thân C (I8), tự khép 5 mép, tai ở I8: P179 (8.0 mm), P180 (8.1 mm), P181 (18.9 mm), P182 (12.0 mm), P183 (16.0 mm).
-11. Thân D (I9), tự khép 4 mép, tai ở I9: P184 (21.1 mm), P185 (18.3 mm), P186 (19.3 mm), P187 (18.4 mm).
-12. I5, I6, I10, I11, I12, I13 không có cặp mép dán: chỉ gập các đường ở bảng trên (I5: 7 gập lồi; I6: 3; I12 và I13: mỗi mảnh 1 lồi, 1 lõm; I10 và I11 phẳng) rồi đặt vào vị trí theo `work/preview_3d.png`. Dữ liệu cặp mép không cho biết vị trí gắn của các mảnh này vào thân nào; không đoán, đối chiếu preview.
+9. Body B (I7), close 5 edges on its own, flaps on I7: P188 (8.1 mm), P189 (6.1 mm), P190 (8.9 mm), P191 (16.0 mm), P192 (8.0 mm). Fold E574 (157.8 degrees) tightly before gluing.
+10. Body C (I8), close 5 edges on its own, flaps on I8: P179 (8.0 mm), P180 (8.1 mm), P181 (18.9 mm), P182 (12.0 mm), P183 (16.0 mm).
+11. Body D (I9), close 4 edges on its own, flaps on I9: P184 (21.1 mm), P185 (18.3 mm), P186 (19.3 mm), P187 (18.4 mm).
+12. I5, I6, I10, I11, I12, I13 have no glue seam pairs: just fold the lines in the table above (I5: 7 mountain folds; I6: 3; I12 and I13: 1 mountain and 1 valley each; I10 and I11 are flat) then place them in position using `work/preview_3d.png`. The seam pair data does not say which body these pieces attach to, or where; do not guess, check the preview.
 
-## Mép dán cuối
+## Last glue seam
 
-Cặp **P091**: mép I3 với I1, gập lồi 102.4 độ, dài 26.3 mm, tai nằm ở I1.
+Pair **P091**: the I3 edge with I1, mountain fold 102.4 degrees, 26.3 mm long, flap on I1.
 
-Lý do chọn: P091 là cặp dài nhất trong 4 cặp duy nhất nối I1 với I3, nên là cặp khép vòng I1, I2, I3 cuối cùng; tai ở I1 (mảnh đã dựng vững). Lưới hở (34 cạnh biên) nên không có khoang kín, tay hoặc nhíp thường vào được. Dữ liệu cặp không cho biết cặp nào nằm ở đáy hay lưng, nên việc có tay vào được hay không cần thử khô; nếu P091 bị che, đổi sang P168 (24.0 mm, tai I1) làm cặp cuối.
+Why it was chosen: P091 is the longest of the only 4 pairs joining I1 with I3, so it is the pair that closes the I1, I2, I3 ring last; the flap is on I1 (the piece that is already firmly built). The mesh is open (34 boundary edges), so there is no sealed cavity, and a hand or tweezers can usually reach in. The pair data does not say which pair is on the underside or back, so whether a hand can reach it needs a dry fit; if P091 is covered, switch to P168 (24.0 mm, flap I1) as the last pair.
 
-## Mẹo
+## Tips
 
-- Dán thử khô (không keo) từng cặp trước để chắc tai đi vào đúng mép; tai nằm trong, mép ngoài khít với đường cắt.
-- Cặp ngắn dưới 5 mm (ví dụ P041 2.5 mm, P044 2.4 mm, P087 2.6 mm) dễ lệch: dùng nhíp và tăm bôi keo.
-- Mỗi lần dán tối đa 3 đến 4 cặp liền kề rồi để keo se 1 phút trước khi sang cụm kế.
-- Số cặp lớn: cắt hết các mảnh của cả hai trang trước, đối chiếu nhãn ID mảnh (`I1`...) và ID cặp (`P001`...) in trên giấy khi ghép.
-- Gặp tai dán đè mặt khác hoặc mảnh không khít: dừng, báo ID cặp để chỉnh bằng `/edit-flap`, không cắt thêm.
+- Dry fit (no glue) each pair first to be sure the flap goes onto the right edge; the flap sits inside, and the outer edge fits flush with the cut line.
+- Pairs under 5 mm (for example P041 2.5 mm, P044 2.4 mm, P087 2.6 mm) slip easily: use tweezers and apply the glue with a toothpick.
+- Glue at most 3 to 4 adjacent pairs at a time, then let the glue tack for 1 minute before moving to the next cluster.
+- With so many pairs: cut out all the pieces on both pages first, and match the piece ID labels (`I1`...) and pair ID labels (`P001`...) printed on the paper when joining.
+- If a glue flap overlaps another face or a piece does not fit: stop, report the pair ID so it can be adjusted with `/edit-flap`, and do not cut anything more.

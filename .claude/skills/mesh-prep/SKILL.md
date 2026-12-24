@@ -1,22 +1,22 @@
 ---
 name: mesh-prep
-description: Chuẩn hoá lưới 3D (hàn đỉnh, bỏ mặt suy biến, thống nhất pháp tuyến, trục Z-up) bằng scripts/mesh_prep.py và đọc mesh_report.json. Dùng khi tạo project mới, khi /prep, hoặc khi lưới có lỗi.
+description: Normalises a 3D mesh (weld vertices, drop degenerate faces, unify normals, Z-up axis) with scripts/mesh_prep.py and reads mesh_report.json. Use when creating a new project, on /prep, or when the mesh has defects.
 ---
 
 # mesh-prep
 
-Lệnh: `.venv/bin/python scripts/mesh_prep.py <ten> [--weld-epsilon 1e-5] [--up z|y] [--decimate N] [--blender PATH]`
+Command: `.venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y] [--decimate N] [--blender PATH]`
 
-- Đầu vào: `projects/<ten>/input/<file>` (OBJ, STL, glTF/GLB). Đầu ra: `work/normalized.obj` (chỉ `v`/`f`, đã hàn, pháp tuyến hướng ra ngoài, đơn vị gốc, Z-up), `work/mesh_report.json`, `work/preview_3d.png` (4 góc nhìn), và `work/uv_source.json` nếu file gốc có UV/vật liệu.
-- `--weld-epsilon` tương đối theo đường chéo bbox. `--up y` cho OBJ/STL Y-up; glTF tự xoay.
-- `--decimate N` cần Blender; thiếu thì lỗi `BLENDER_NOT_FOUND`. Không cần trong các trường hợp khác.
-- Đơn vị gốc chưa biết cho tới khi chọn `--height` ở `/unfold`, nên báo cáo này không có mm.
+- Input: `projects/<name>/input/<file>` (OBJ, STL, glTF/GLB). Output: `work/normalized.obj` (only `v`/`f`, welded, outward normals, source units, Z-up), `work/mesh_report.json`, `work/preview_3d.png` (4 views), and `work/uv_source.json` if the source file has UV/materials.
+- `--weld-epsilon` is relative to the bbox diagonal. `--up y` for Y-up OBJ/STL; glTF is rotated automatically.
+- `--decimate N` needs Blender; without it the error is `BLENDER_NOT_FOUND`. Not needed otherwise.
+- The source unit is unknown until `--height` is chosen at `/unfold`, so this report has no mm.
 
-Đọc kết quả: `summary` ở stdout trước. Trường chính trong `mesh_report.json`: `watertight`, `winding_consistent`, `boundary_edges`, `non_manifold_edges`, `bodies`, `fixes`, `complexity.level` (`easy` ≤40 nhóm mặt phẳng, `medium` ≤200, `hard` ≤600, `too_many`), `complexity.needs_decimation`.
+Reading results: the stdout `summary` first. Main fields in `mesh_report.json`: `watertight`, `winding_consistent`, `boundary_edges`, `non_manifold_edges`, `bodies`, `fixes`, `complexity.level` (`easy` ≤40 planar face groups, `medium` ≤200, `hard` ≤600, `too_many`), `complexity.needs_decimation`.
 
-Xử lý:
-- Lỗ hở hoặc non-manifold: vẫn trải được (cạnh biên không có tai dán), nhưng báo người dùng ID cạnh; sửa lưới ở phần mềm 3D rồi `/new-model` lại với tên khác.
-- `needs_decimation: true`: đề xuất `--decimate N` hoặc giảm mặt bên ngoài.
-- Nếu lưới thay đổi sau khi đã có overrides, `unfold.py` báo `MESH_CHANGED`; cần `--reset` (mất overrides, giữ settings).
+Handling:
+- Holes or non-manifold edges: it can still be unfolded (boundary edges get no glue flap), but tell the user the edge IDs; fix the mesh in 3D software and `/new-model` again under another name.
+- `needs_decimation: true`: suggest `--decimate N` or decimating externally.
+- If the mesh changes after overrides exist, `unfold.py` reports `MESH_CHANGED`; `--reset` is needed (overrides lost, settings kept).
 
-Không sửa `normalized.obj` bằng tay. Không đọc nguyên danh sách đỉnh/mặt.
+Never hand-edit `normalized.obj`. Never read whole vertex/face lists.

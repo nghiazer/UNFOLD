@@ -1,227 +1,227 @@
-# Quy trình làm việc
+# Workflow
 
-Tài liệu tra cứu cho từng lệnh của UNFOLD: làm gì, sinh ra gì, đọc kết quả thế nào, lỗi thường gặp xử lý ra sao. Định dạng file và trường JSON chính xác nằm ở [CONTRACT.md](CONTRACT.md).
+A reference for each UNFOLD command: what it does, what it produces, how to read the result, and how to handle common errors. The exact file formats and JSON fields are in [CONTRACT.md](CONTRACT.md).
 
-## Mục lục
+## Contents
 
-1. [Khái niệm cơ bản](#1-khái-niệm-cơ-bản)
-2. [Các lệnh](#2-các-lệnh)
-3. [Tinh chỉnh: chiến lược thường dùng](#3-tinh-chỉnh-chiến-lược-thường-dùng)
-4. [Điều gì được giữ, điều gì bị xoá](#4-điều-gì-được-giữ-điều-gì-bị-xoá)
-5. [Mã lỗi và cảnh báo thường gặp](#5-mã-lỗi-và-cảnh-báo-thường-gặp)
-6. [Tra cứu nhanh bằng `project.py show`](#6-tra-cứu-nhanh-bằng-projectpy-show)
-7. [Nói chuyện với Claude](#7-nói-chuyện-với-claude)
+1. [Basic concepts](#1-basic-concepts)
+2. [Commands](#2-commands)
+3. [Refining: common strategies](#3-refining-common-strategies)
+4. [What is kept and what is deleted](#4-what-is-kept-and-what-is-deleted)
+5. [Common error codes and warnings](#5-common-error-codes-and-warnings)
+6. [Quick lookup with `project.py show`](#6-quick-lookup-with-projectpy-show)
+7. [Talking to Claude](#7-talking-to-claude)
 
-## 1. Khái niệm cơ bản
+## 1. Basic concepts
 
-| Thuật ngữ | ID | Nghĩa |
+| Term | ID | Meaning |
 |---|---|---|
-| Cạnh (edge) | `E001` | Cạnh của lưới tam giác đã chuẩn hoá. Chỉ có trong preview, không in ra |
-| Mảnh (island) | `I1` | Một phần liền của mẫu, cắt ra thành một miếng giấy. `I1` là mảnh lớn nhất |
-| Cặp mép dán (pair) | `P001` | Một cạnh bị cắt, xuất hiện ở hai nơi trên mẫu; dán hai mép cùng ID với nhau |
-| Tai dán (flap) | theo cặp | Dải giấy hình thang bôi keo. Mỗi cặp có đúng một tai, ở một trong hai phía |
-| Gập lồi (mountain) | | Nếp nhô về phía người nhìn mặt in. Nét chấm gạch, đỏ trong preview |
-| Gập lõm (valley) | | Nếp lõm xuống. Nét đứt đều, xanh dương trong preview |
-| Phẳng (flat) | | Góc gập nhỏ hơn `--fold-threshold`: không vẽ |
+| Edge | `E001` | An edge of the normalized triangle mesh. Appears only in previews, never printed |
+| Piece (island) | `I1` | One connected part of the pattern, cut out as one sheet of paper. `I1` is the largest piece |
+| Seam pair (pair) | `P001` | One cut edge, which appears in two places on the pattern; glue the two edges with the same ID together |
+| Glue flap (flap) | per pair | A trapezoid strip of paper that takes glue. Each pair has exactly one flap, on one of the two sides |
+| Mountain fold | | The crease points toward the person looking at the printed side. Dash-dot line, red in previews |
+| Valley fold | | The crease sinks away. Evenly dashed line, blue in previews |
+| Flat | | Fold angle smaller than `--fold-threshold`: not drawn |
 
-Phân loại cạnh trong `unfold.json`:
+Edge classes in `unfold.json`:
 
-- `fold`: hai mặt nằm liền nhau trên giấy, là đường gập;
-- `seam`: bị cắt, có cặp `P…` và tai dán;
-- `boundary`: cạnh biên của lưới hở, chỉ có một mặt, không có cặp, không có tai.
+- `fold`: the two faces are adjacent on the paper, so this is a fold line;
+- `seam`: cut, has a pair `P…` and a flap;
+- `boundary`: a boundary edge of an open mesh, with only one face, no pair and no flap.
 
-Lý do một cạnh bị cắt (`cut_reason`): `tree` (cắt tự nhiên khi trải), `overlap` (nối sẽ chồng mặt hoặc tai dán không còn chỗ), `page_size` (nối sẽ vượt khổ giấy), `force_cut` (bạn yêu cầu), `non_manifold` (cạnh có 3 mặt trở lên).
+Reason an edge was cut (`cut_reason`): `tree` (cut naturally during unfolding), `overlap` (joining would overlap faces or leave no room for a flap), `page_size` (joining would exceed the paper size), `force_cut` (you asked for it), `non_manifold` (an edge with 3 or more faces).
 
-ID cặp được cấp một lần cho mỗi cạnh và không bao giờ dùng lại, nên `P007` vẫn là `P007` sau nhiều lần chỉnh sửa.
+A pair ID is issued once per edge and never reused, so `P007` is still `P007` after many edits.
 
-## 2. Các lệnh
+## 2. Commands
 
-Mọi lệnh có dạng `/lệnh <ten> …`. Thiếu tham số bắt buộc, Claude sẽ hỏi lại chứ không đoán.
+Every command has the form `/command <name> …`. If a required parameter is missing, Claude asks instead of guessing.
 
-### `/new-model <ten> <duong_dan_3d>`
+### `/new-model <name> <path_to_3d_file>`
 
-Tạo `projects/<ten>/`, chép file 3D (và `.mtl`, texture đi kèm nếu là OBJ) vào `input/`, đặt chỉ đọc, tạo `state.json` với thiết lập mặc định.
+Creates `projects/<name>/`, copies the 3D file (plus the `.mtl` and textures for an OBJ) into `input/`, makes it read-only, and creates `state.json` with default settings.
 
-- `PROJECT_EXISTS`: tên đã có. Chọn tên khác hoặc làm tiếp project cũ; không có gì bị xoá.
-- `UNSUPPORTED_FORMAT`: chỉ nhận `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off`.
+- `PROJECT_EXISTS`: the name is taken. Pick another name or continue the existing project; nothing is deleted.
+- `UNSUPPORTED_FORMAT`: only `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off` are accepted.
 
-### `/prep <ten> [--up z|y] [--weld-epsilon E] [--decimate N] [--blender PATH]`
+### `/prep <name> [--up z|y] [--weld-epsilon E] [--decimate N] [--blender PATH]`
 
-Agent `mesh-inspector` chạy `mesh_prep.py`: đọc file, hàn đỉnh trùng, bỏ mặt suy biến và trùng lặp, tách T-junction, thống nhất pháp tuyến hướng ra ngoài, xoay về Z-up. Sinh `work/normalized.obj`, `work/mesh_report.json`, `work/preview_3d.png` (4 góc nhìn) và `work/uv_source.json` nếu file gốc có UV.
+The `mesh-inspector` agent runs `mesh_prep.py`: reads the file, welds duplicate vertices, drops degenerate and duplicate faces, splits T-junctions, makes normals consistently point outward, and rotates to Z-up. It produces `work/normalized.obj`, `work/mesh_report.json`, `work/preview_3d.png` (4 views), and `work/uv_source.json` if the source file has UVs.
 
-Đọc báo cáo:
+Reading the report:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `watertight` | Lưới kín. Không kín vẫn trải được; cạnh biên không có tai |
-| `non_manifold_edges` | Cạnh dùng chung bởi 3+ mặt; vẫn trải được nhưng nên sửa lưới |
-| `bodies` | Số khối rời |
-| `complexity.level` | `easy` ≤ 40 nhóm mặt phẳng, `medium` ≤ 200, `hard` ≤ 600, `too_many` |
-| `needs_decimation` | Nên giảm mặt trước khi trải |
+| `watertight` | The mesh is closed. A mesh that is not closed can still be unfolded; boundary edges have no flaps |
+| `non_manifold_edges` | Edges shared by 3+ faces; still unfoldable, but the mesh should be fixed |
+| `bodies` | Number of separate bodies |
+| `complexity.level` | `easy` ≤ 40 planar face groups, `medium` ≤ 200, `hard` ≤ 600, `too_many` |
+| `needs_decimation` | Faces should be reduced before unfolding |
 
-Cờ:
+Flags:
 
-- `--up y`: file OBJ/STL dùng trục Y lên. `--up z` với glTF: bỏ qua phép xoay Y→Z mặc định. Cảnh báo `UP_AXIS_SUSPECT` cho biết mô hình có vẻ đang nằm và in sẵn lệnh cần gõ; script không bao giờ tự xoay.
-- `--decimate N`: giảm còn khoảng N mặt qua Blender. Không có Blender: `BLENDER_NOT_FOUND`.
-- `--weld-epsilon`: ngưỡng hàn đỉnh, tương đối theo đường chéo hộp bao (mặc định `1e-5`).
+- `--up y`: the OBJ/STL file uses Y as up. `--up z` with glTF: skip the default Y→Z rotation. The `UP_AXIS_SUSPECT` warning says the model seems to be lying down and prints the exact command to type; the script never rotates by itself.
+- `--decimate N`: reduce to about N faces through Blender. Without Blender: `BLENDER_NOT_FOUND`.
+- `--weld-epsilon`: vertex weld threshold, relative to the bounding box diagonal (default `1e-5`).
 
-`/prep` chỉ chạy khi bạn gọi. Nếu chạy lại với cờ khác sau khi đã chỉnh sửa, lưới đổi và `/unfold` sẽ báo `MESH_CHANGED` (xem mục 4).
+`/prep` only runs when you call it. If you rerun it with different flags after editing, the mesh changes and `/unfold` reports `MESH_CHANGED` (see section 4).
 
-### `/unfold <ten> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--reset]`
+### `/unfold <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--reset]`
 
-Trải phẳng lưới thành các mảnh 2D tính bằng mm, chọn đường cắt, đặt tai dán, xác định gập lồi/lõm. Sinh `work/unfold.json` và `work/unfold_preview.png`.
+Unfolds the mesh into 2D pieces measured in mm, chooses the cut lines, places the glue flaps, and determines mountain/valley folds. Produces `work/unfold.json` and `work/unfold_preview.png`.
 
-| Cờ | Mặc định | Ý nghĩa |
+| Flag | Default | Meaning |
 |---|---|---|
-| `--height` | 150 | Chiều cao mô hình theo trục Z, mm. Quyết định tỷ lệ |
-| `--flap-width` | 5 | Chiều rộng tai dán, mm |
-| `--fold-threshold` | 3 | Góc gập (độ) dưới ngưỡng này coi là phẳng, không vẽ |
-| `--reset` | | Xoá mọi chỉnh sửa tay, giữ thiết lập |
+| `--height` | 150 | Model height along the Z axis, mm. Sets the scale |
+| `--flap-width` | 5 | Flap width, mm |
+| `--fold-threshold` | 3 | Fold angles (degrees) below this are treated as flat and not drawn |
+| `--reset` | | Delete all manual edits, keep the settings |
 
-Cờ được lưu vào `state.json`. Chạy lại `/unfold` không có `--reset` thì **giữ** các chỉnh sửa.
+Flags are saved in `state.json`. Rerunning `/unfold` without `--reset` **keeps** your edits.
 
-Đọc kết quả: `islands` (số mảnh), `seam_pairs` (số cặp dán), `folds` (số gập lồi/lõm/phẳng), `max_edge_error_mm` (phải xấp xỉ 0), `overlap_cuts` (số cạnh phải cắt vì chồng lấn), cảnh báo.
+Reading the result: `islands` (number of pieces), `seam_pairs` (number of glue pairs), `folds` (number of mountain/valley/flat folds), `max_edge_error_mm` (must be approximately 0), `overlap_cuts` (number of edges that had to be cut because of overlap), and the warnings.
 
-### `/edit-seam <ten> <cut|join|auto> <edge_id>`
+### `/edit-seam <name> <cut|join|auto> <edge_id>`
 
-- `cut`: buộc cắt cạnh này (tách hai mặt, sinh cặp dán mới).
-- `join`: buộc nối (hai mặt liền trên giấy, bớt một cặp dán).
-- `auto`: gỡ yêu cầu, trả về lựa chọn tự động.
+- `cut`: force this edge to be cut (separates two faces, creates a new seam pair).
+- `join`: force it to be joined (the two faces are adjacent on the paper, one seam pair fewer).
+- `auto`: remove the request and return to the automatic choice.
 
-Nhận cả ID cạnh `E012` lẫn ID cặp `P003`. Chỉ các mảnh liên quan được tính lại; mảnh khác giữ nguyên toạ độ. `auto` khôi phục đúng kết quả trước đó.
+Accepts both an edge ID `E012` and a pair ID `P003`. Only the pieces involved are recomputed; other pieces keep their coordinates. `auto` restores exactly the previous result.
 
-Bị từ chối (project giữ nguyên):
+Rejected (the project stays unchanged):
 
-| Mã | Nghĩa |
+| Code | Meaning |
 |---|---|
-| `JOIN_OVERLAP` | Nối sẽ làm các mặt chồng lên nhau trên giấy |
-| `JOIN_CYCLE` | Nối khép một vòng không thể nằm phẳng |
-| `JOIN_TOO_LARGE` | Mảnh nối xong không vừa khổ giấy |
-| `JOIN_INVALID` | Cạnh biên hoặc non-manifold, không nối được |
+| `JOIN_OVERLAP` | Joining would make faces overlap on the paper |
+| `JOIN_CYCLE` | Joining would close a loop that cannot lie flat |
+| `JOIN_TOO_LARGE` | The joined piece would not fit the paper size |
+| `JOIN_INVALID` | A boundary or non-manifold edge, cannot be joined |
 
-### `/edit-flap <ten> <flip|hide|show> <pair_id>`
+### `/edit-flap <name> <flip|hide|show> <pair_id>`
 
-- `flip`: chuyển tai dán sang phía bên kia của cặp.
-- `hide`: bỏ tai dán (dán mép kề mép, hoặc tự xử lý).
-- `show`: hiện lại tai đã ẩn.
+- `flip`: move the flap to the other side of the pair.
+- `hide`: remove the flap (glue edge to edge, or handle it another way).
+- `show`: bring back a hidden flap.
 
-Tai dán được tự động đặt sao cho không đè lên mặt hay tai khác: thử phía kia, thu nhỏ (tới 2 mm), vát lệch hai cạnh bên (tới 1 mm). Trên mép ngắn (≤ 10 mm) không còn chỗ ở cả hai phía, tai bị **tự ẩn** với cảnh báo `FLAP_AUTO_HIDDEN`; `show` sẽ hiện lại nhưng thường đè lên (`FLAP_OVERLAP`).
+Flaps are placed automatically so they do not cover faces or other flaps: the other side is tried, then shrinking (down to 2 mm), then angling the two side edges (down to 1 mm). On a short edge (≤ 10 mm) with no room on either side, the flap is **hidden automatically** with the warning `FLAP_AUTO_HIDDEN`; `show` brings it back but it will usually overlap (`FLAP_OVERLAP`).
 
-### `/pack <ten> [--paper A4|Letter] [--margin MM]`
+### `/pack <name> [--paper A4|Letter] [--margin MM]`
 
-Xếp mảnh lên trang theo hình dạng thật (mảnh nhỏ có thể nằm trong chỗ lõm của mảnh lớn), ít trang nhất rồi gọn nhất. Sinh `work/layout.json` và `work/page_NN.png`.
+Packs pieces onto pages by their true shape (a small piece may sit in a concave part of a large one), using the fewest pages first and then the most compact layout. Produces `work/layout.json` and `work/page_NN.png`.
 
-- Lề mặc định 10 mm. Dải 12 mm ở chân trang dành cho thước 50 mm, nhãn trang và (trang 1) chú giải; mảnh tự động không bao giờ nằm ở đó.
-- Khoảng cách tối thiểu giữa hai mảnh: `padding_mm` (mặc định 4 mm).
-- Đổi khổ giấy hoặc lề có thể làm `/unfold` chạy lại; chỉnh sửa vẫn giữ.
-- `fill_ratio` của từng trang cho biết trang đầy tới đâu.
+- The default margin is 10 mm. A 12 mm strip at the bottom of the page is reserved for the 50 mm ruler, the page label and (on page 1) the legend; automatically placed pieces are never put there.
+- Minimum gap between two pieces: `padding_mm` (default 4 mm).
+- Changing the paper size or margin may rerun `/unfold`; edits are still kept.
+- `fill_ratio` for each page shows how full the page is.
 
-### `/edit-layout <ten> <island_id> [--page N] [--rotate DEG] [--move X Y] [--unlock]`
+### `/edit-layout <name> <island_id> [--page N] [--rotate DEG] [--move X Y] [--unlock]`
 
-Khoá một mảnh: đặt lên trang N, xoay tuyệt đối DEG độ, dời góc dưới trái tới (X, Y) mm trên tờ giấy (gốc ở góc dưới trái trang). `--unlock` trả mảnh về xếp tự động. Các mảnh khác được xếp lại xung quanh.
+Locks a piece: puts it on page N, rotates it to an absolute DEG degrees, and moves its bottom-left corner to (X, Y) mm on the sheet (origin at the bottom-left of the page). `--unlock` returns the piece to automatic packing. The other pieces are repacked around it.
 
-Mảnh đã khoá luôn được tôn trọng, kể cả khi gây cảnh báo `OUT_OF_MARGIN`, `ISLAND_OVERLAP` hay `ON_FURNITURE`; Claude sẽ báo rõ. Khoá gắn với tập mặt của mảnh: nếu chỉnh đường cắt làm mảnh đổi hình, khoá thành `LOCK_STALE` (vẫn lưu nhưng bỏ qua).
+A locked piece is always respected, even when it causes an `OUT_OF_MARGIN`, `ISLAND_OVERLAP` or `ON_FURNITURE` warning; Claude will say so. The lock is tied to the piece's set of faces: if editing the cut lines changes the piece's shape, the lock becomes `LOCK_STALE` (still stored but ignored).
 
-### `/qa <ten>`
+### `/qa <name>`
 
-Agent `print-qa` làm hai việc:
+The `print-qa` agent does two things:
 
-1. `project.py qa`: kiểm tra máy trên các file JSON, độc lập với số liệu mà script tự báo: diện tích và chiều tam giác, độ dài cạnh so với lưới × tỷ lệ, chồng lấn trong mảnh, tai dán đè, tràn trang, mảnh chồng nhau, góc hẹp (< 10°), cạnh ngắn (< 3 mm), tai dán quá nhỏ, cặp thiếu nhãn.
-2. Xem từng `work/page_NN.png` để bắt lỗi bằng mắt, rồi xác nhận lại bằng số liệu.
+1. `project.py qa`: a machine check over the JSON files, independent of the numbers the scripts report themselves: triangle areas and orientation, edge lengths against the mesh × scale, overlap within a piece, overlapping flaps, page overflow, overlapping pieces, narrow corners (< 10°), short edges (< 3 mm), tiny flaps, pairs missing a label.
+2. Looks at each `work/page_NN.png` to catch problems by eye, then confirms them with numbers.
 
-Kết quả: danh sách `mức độ | trang | ID | vấn đề | lệnh sửa`, dòng cuối `PASS` hoặc `CHƯA ĐẠT`. Claude chỉ áp dụng lệnh sửa khi bạn đồng ý.
+Result: a list of `severity | page | ID | problem | fix command`, with a last line of `PASS` or `FAIL`. Claude only applies a fix command when you agree.
 
-### `/export-pattern <ten>`
+### `/export-pattern <name>`
 
-Xuất `output/pattern.pdf`, `output/pattern.svg`, `output/pattern_pNN.svg`, rồi agent `assembly-guide` viết `output/assembly_guide.md`. Preview và bản in dùng chung một mã vẽ nên không thể lệch nhau. Layout cũ hơn dữ liệu trải phẳng: `LAYOUT_STALE`, chạy `/pack` lại.
+Exports `output/pattern.pdf`, `output/pattern.svg` and `output/pattern_pNN.svg`, then the `assembly-guide` agent writes `output/assembly_guide.md`. The preview and the printout share the same drawing code, so they cannot drift apart. A layout older than the unfold data gives `LAYOUT_STALE`: run `/pack` again.
 
-### `/model-status <ten>`
+### `/model-status <name>`
 
-Giai đoạn đã đạt (`new`, `prepared`, `unfolded`, `packed`, `exported`), số trang/mảnh/cặp, số chỉnh sửa, cảnh báo còn lại, file đã cũ, và `next_step`: lệnh nên chạy tiếp. Dùng bất cứ lúc nào khi quay lại project.
+The stage reached (`new`, `prepared`, `unfolded`, `packed`, `exported`), the number of pages/pieces/pairs, the number of edits, remaining warnings, stale files, and `next_step`: the command to run next. Use it any time you come back to a project.
 
-## 3. Tinh chỉnh: chiến lược thường dùng
+## 3. Refining: common strategies
 
-| Tình huống | Cách làm |
+| Situation | What to do |
 |---|---|
-| Quá nhiều mảnh nhỏ | Nhờ Claude dùng agent `unfolder-optimizer` ("giảm số mảnh cho project X"): thử nối từng cạnh, giữ thay đổi tốt, hoàn tác thay đổi xấu, tối đa 15 bước |
-| Đường cắt chạy ngang mặt dễ thấy (mặt, ngực…) | `/edit-seam <ten> join <E…>` ở chỗ đó, rồi `cut` một cạnh khuất hơn (lưng, đáy) |
-| Tai dán đè lên mặt | `/edit-flap <ten> flip <P…>`; vẫn đè thì đổi đường cắt bằng `/edit-seam` |
-| Tai dán quá nhỏ, khó dán | Tăng `--height` hoặc `--flap-width` ở `/unfold`; hoặc nối mép đó nếu được |
-| Cặp thiếu nhãn `PAIR_UNLABELED` | Tăng `--height`, hoặc `/edit-seam … join` cho mép quá ngắn |
-| Mảnh không vừa trang (`FACE_TOO_LARGE`) | Giảm `--height` theo `max_height_mm` trong thông báo; nếu thông báo nhắc trục, chạy `/prep <ten> --up y` hoặc `--up z` |
-| Muốn nhiều mảnh trên ít trang hơn | Thử `--margin` nhỏ hơn, hoặc khổ Letter; khoá mảnh bằng `/edit-layout` |
-| Muốn làm lại từ đầu | `/unfold <ten> --reset` (xem mục 4) |
+| Too many small pieces | Ask Claude to use the `unfolder-optimizer` agent ("reduce the number of pieces for project X"): it tries joining edges one at a time, keeps good changes, reverts bad ones, up to 15 steps |
+| A cut line runs across a visible area (face, chest…) | `/edit-seam <name> join <E…>` there, then `cut` a less visible edge (back, bottom) |
+| A flap covers a face | `/edit-flap <name> flip <P…>`; if it still overlaps, change the cut line with `/edit-seam` |
+| A flap is too small to glue | Increase `--height` or `--flap-width` in `/unfold`; or join that edge if possible |
+| A pair missing its label `PAIR_UNLABELED` | Increase `--height`, or `/edit-seam … join` for an edge that is too short |
+| A piece does not fit the page (`FACE_TOO_LARGE`) | Reduce `--height` according to `max_height_mm` in the message; if the message mentions the axis, run `/prep <name> --up y` or `--up z` |
+| Want fewer pages for the same pieces | Try a smaller `--margin`, or Letter paper; lock pieces with `/edit-layout` |
+| Want to start over | `/unfold <name> --reset` (see section 4) |
 
-Mẹo: mỗi lần một thay đổi, xem kết quả, rồi mới làm thay đổi tiếp. Mọi thay đổi đều đảo ngược được (`auto`, `flip` lần nữa, `show`, `--unlock`).
+Tip: make one change at a time, look at the result, then make the next. Every change is reversible (`auto`, `flip` again, `show`, `--unlock`).
 
-## 4. Điều gì được giữ, điều gì bị xoá
+## 4. What is kept and what is deleted
 
-`state.json` lưu **ý định** của bạn; `work/` và `output/` là sản phẩm sinh lại được.
+`state.json` stores your **intent**; `work/` and `output/` are products that can be regenerated.
 
-| Nằm trong `state.json` | Ý nghĩa |
+| In `state.json` | Meaning |
 |---|---|
-| `settings` | Chiều cao, rộng tai dán, ngưỡng gập, khổ giấy, lề, khoảng cách mảnh |
-| `overrides.edges` | Cạnh buộc cắt (`force_cut`) hoặc buộc nối (`force_join`) |
-| `overrides.flaps` | Tai dán đã lật/ẩn/hiện, theo ID cạnh |
-| `overrides.islands` | Mảnh đã khoá trang, góc xoay, vị trí |
-| `pair_registry` | Bảng cạnh → ID cặp, để ID `P…` ổn định |
+| `settings` | Height, flap width, fold threshold, paper size, margin, piece spacing |
+| `overrides.edges` | Edges forced to be cut (`force_cut`) or joined (`force_join`) |
+| `overrides.flaps` | Flaps that were flipped/hidden/shown, by edge ID |
+| `overrides.islands` | Pieces locked to a page, rotation angle, position |
+| `pair_registry` | Edge → pair ID table, so `P…` IDs stay stable |
 
-- Lệnh lỗi **không** đổi `state.json` (giữ nguyên từng byte).
-- `--reset` xoá `overrides` và `pair_registry` (ID `P…` được cấp lại), giữ `settings`. Claude phải nói rõ những gì sẽ mất và chờ bạn đồng ý trước khi tự thêm `--reset`.
-- `MESH_CHANGED`: lưới đã đổi (chạy lại `/prep` với cờ khác) trong khi đang có chỉnh sửa. Chỉnh sửa gắn với cạnh của lưới cũ nên không áp được; cần `/unfold <ten> --reset`.
-- Không bao giờ sửa tay `state.json` hay file trong `work/`. Xoá `work/` an toàn: chạy lại các bước để sinh lại.
+- A failing command does **not** change `state.json` (it stays byte-for-byte the same).
+- `--reset` deletes `overrides` and `pair_registry` (`P…` IDs are issued again) and keeps `settings`. Claude must say clearly what will be lost and wait for your agreement before adding `--reset` on its own.
+- `MESH_CHANGED`: the mesh changed (you reran `/prep` with other flags) while edits exist. Edits are tied to edges of the old mesh and cannot be applied; you need `/unfold <name> --reset`.
+- Never edit `state.json` or files in `work/` by hand. Deleting `work/` is safe: rerun the steps to regenerate it.
 
-## 5. Mã lỗi và cảnh báo thường gặp
+## 5. Common error codes and warnings
 
-Lỗi (`"ok": false`) dừng lệnh và không đổi gì. Cảnh báo cho phép tiếp tục nhưng nên xem.
+An error (`"ok": false`) stops the command and changes nothing. A warning lets you continue but deserves a look.
 
-| Mã | Ở đâu | Xử lý |
+| Code | Where | What to do |
 |---|---|---|
-| `PROJECT_NOT_FOUND` | mọi lệnh | Kiểm tra tên, hoặc `/new-model` |
-| `NOT_PREPARED` | unfold, qa | `/prep <ten>` |
-| `NOT_UNFOLDED` | pack, qa | `/unfold <ten>` |
-| `LAYOUT_STALE` | export | `/pack <ten>` |
-| `MESH_CHANGED` | unfold, export | `/unfold <ten> --reset` (mất chỉnh sửa) |
-| `FACE_TOO_LARGE` | unfold | Giảm `--height`, hoặc sửa trục ở `/prep` |
-| `FLAT_MODEL` | unfold | Mô hình không có chiều cao theo Z; thử `/prep <ten> --up y` |
-| `BLENDER_NOT_FOUND` | prep `--decimate` | Cài Blender hoặc `--blender PATH`, hoặc giảm mặt bên ngoài |
-| `JOIN_*` | edit-seam | Xem bảng ở `/edit-seam`; chọn cạnh khác |
-| `ID_NOT_FOUND`, `UNKNOWN_ID` | show, edit-* | ID không tồn tại; xem lại preview |
-| `UP_AXIS_SUSPECT` (cảnh báo) | prep | Gõ đúng lệnh trong thông báo nếu mô hình đang nằm |
-| `OPEN_MESH`, `NON_MANIFOLD` (cảnh báo) | prep | Vẫn làm tiếp được; sửa lưới nếu muốn kín |
-| `FLAP_OVERLAP` (cảnh báo) | unfold | `/edit-flap … flip`, hoặc đổi đường cắt |
-| `FLAP_AUTO_HIDDEN` (cảnh báo) | unfold | Dán mép kề mép, hoặc `/edit-flap … show` |
-| `SLIT` (cảnh báo) | unfold | Cạnh cắt nằm trong một mảnh; tai bị ẩn |
-| `LOCK_STALE` (cảnh báo) | pack | Mảnh đã đổi hình; khoá lại bằng `/edit-layout` |
-| `OUT_OF_MARGIN`, `ISLAND_OVERLAP`, `ON_FURNITURE` (cảnh báo) | pack | Do mảnh khoá; dời hoặc `--unlock` |
-| `LABEL_OMITTED` (cảnh báo) | preview, export | Nhãn quá nhỏ để in; tăng `--height` |
-| `PAIR_UNLABELED`, `ISLAND_UNLABELED` (lỗi QA) | qa | Tăng `--height` hoặc nối mép ngắn |
+| `PROJECT_NOT_FOUND` | every command | Check the name, or `/new-model` |
+| `NOT_PREPARED` | unfold, qa | `/prep <name>` |
+| `NOT_UNFOLDED` | pack, qa | `/unfold <name>` |
+| `LAYOUT_STALE` | export | `/pack <name>` |
+| `MESH_CHANGED` | unfold, export | `/unfold <name> --reset` (edits are lost) |
+| `FACE_TOO_LARGE` | unfold | Reduce `--height`, or fix the axis in `/prep` |
+| `FLAT_MODEL` | unfold | The model has no height along Z; try `/prep <name> --up y` |
+| `BLENDER_NOT_FOUND` | prep `--decimate` | Install Blender or use `--blender PATH`, or reduce faces externally |
+| `JOIN_*` | edit-seam | See the table under `/edit-seam`; pick another edge |
+| `ID_NOT_FOUND`, `UNKNOWN_ID` | show, edit-* | The ID does not exist; check the preview again |
+| `UP_AXIS_SUSPECT` (warning) | prep | Type the exact command in the message if the model is lying down |
+| `OPEN_MESH`, `NON_MANIFOLD` (warning) | prep | You can continue; fix the mesh if you want it closed |
+| `FLAP_OVERLAP` (warning) | unfold | `/edit-flap … flip`, or change the cut line |
+| `FLAP_AUTO_HIDDEN` (warning) | unfold | Glue edge to edge, or `/edit-flap … show` |
+| `SLIT` (warning) | unfold | A cut edge lies inside a piece; the flap is hidden |
+| `LOCK_STALE` (warning) | pack | The piece changed shape; lock it again with `/edit-layout` |
+| `OUT_OF_MARGIN`, `ISLAND_OVERLAP`, `ON_FURNITURE` (warning) | pack | Caused by a locked piece; move it or `--unlock` |
+| `LABEL_OMITTED` (warning) | preview, export | The label is too small to print; increase `--height` |
+| `PAIR_UNLABELED`, `ISLAND_UNLABELED` (QA error) | qa | Increase `--height` or join the short edge |
 
-Danh sách đầy đủ: [CONTRACT.md](CONTRACT.md), mục 5 đến 9.
+Full list: [CONTRACT.md](CONTRACT.md), sections 5 to 9.
 
-## 6. Tra cứu nhanh bằng `project.py show`
+## 6. Quick lookup with `project.py show`
 
-Lệnh chỉ đọc, trả về bản ghi gọn, không toạ độ. Claude dùng nó thay vì tự đọc file JSON; bạn cũng có thể gọi trực tiếp:
+A read-only command that returns compact records without coordinates. Claude uses it instead of reading JSON files itself; you can also call it directly:
 
 ```bash
-.venv/bin/python scripts/project.py show <ten> E012        # một cạnh: loại, gập, góc, độ dài, cặp, lý do cắt
-.venv/bin/python scripts/project.py show <ten> P003 I2     # nhiều ID một lần
-.venv/bin/python scripts/project.py show <ten> pairs       # mọi cặp mép
-.venv/bin/python scripts/project.py show <ten> islands     # mọi mảnh: diện tích, kích thước, láng giềng, vị trí trên trang
-.venv/bin/python scripts/project.py show <ten> folds       # chỉ các đường gập nhìn thấy
+.venv/bin/python scripts/project.py show <name> E012        # one edge: kind, fold, angle, length, pair, cut reason
+.venv/bin/python scripts/project.py show <name> P003 I2     # several IDs at once
+.venv/bin/python scripts/project.py show <name> pairs       # every seam pair
+.venv/bin/python scripts/project.py show <name> islands     # every piece: area, size, neighbors, position on the page
+.venv/bin/python scripts/project.py show <name> folds       # only the visible fold lines
 ```
 
-Danh sách cắt ở 200 mục; thêm `--all`, hoặc `--offset N --limit N`. Tổng quan: `project.py status <ten>`.
+Lists are cut off at 200 entries; add `--all`, or `--offset N --limit N`. For an overview: `project.py status <name>`.
 
-## 7. Nói chuyện với Claude
+## 7. Talking to Claude
 
-Không bắt buộc gõ lệnh slash. Có thể nói:
+You do not have to type slash commands. You can say:
 
-- "Tạo project mới tên robot từ file ~/Downloads/robot.glb rồi chuẩn hoá luôn."
-- "Trải phẳng lại với chiều cao 200 mm."
-- "Mảnh I4 nhỏ quá, nối nó vào mảnh bên cạnh được không?"
-- "Tai dán P012 đè lên mặt, sửa giúp."
-- "Đặt I2 sang trang 3."
-- "Kiểm tra lần cuối rồi xuất PDF."
+- "Create a new project called robot from ~/Downloads/robot.glb and prepare it right away."
+- "Unfold again with a height of 200 mm."
+- "Piece I4 is too small, can you join it to the piece next to it?"
+- "The flap of P012 covers a face, please fix it."
+- "Put I2 on page 3."
+- "Do a final check and then export the PDF."
 
-Claude chuyển thành lệnh tương ứng, nêu ID cụ thể và lệnh đã chạy. Claude không tự tính toạ độ hay độ dài: nếu bạn nói "dời I3 sang phải một chút", Claude sẽ hỏi lại con số (mm) hoặc tra vị trí hiện tại rồi đề xuất.
+Claude turns this into the matching command and names the specific IDs and the command it ran. Claude does not compute coordinates or lengths itself: if you say "move I3 a bit to the right", Claude will ask for a number (mm), or look up the current position and then propose one.

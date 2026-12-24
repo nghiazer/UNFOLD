@@ -1,13 +1,13 @@
 ---
-description: "Kiểm tra bản in trước khi xuất"
-argument-hint: "<ten>"
+description: "Check the print before exporting"
+argument-hint: "<name>"
 allowed-tools: Bash(.venv/bin/python scripts/project.py:*), Bash(.venv/Scripts/python.exe scripts/project.py:*), Read, Agent
 ---
 
-Quy ước: gọi Python bằng `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`) từ thư mục gốc repo. Không tự tính số; không sửa `state.json` hay `work/`. Tham số người dùng: $ARGUMENTS. Thiếu tham số bắt buộc thì hỏi lại, không đoán. Nếu stdout có `"ok": false`: báo `error.code` và `error.message`, nêu cách xử lý theo `docs/CONTRACT.md`, dừng.
+Conventions: call Python as `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`) from the repo root. Do not compute numbers yourself; do not edit `state.json` or `work/`. User arguments: $ARGUMENTS. If a required argument is missing, ask; do not guess. If stdout has `"ok": false`: report `error.code` and `error.message`, give the fix per `docs/CONTRACT.md`, and stop.
 
-1. Cần `<ten>`. Giao việc cho agent `print-qa` (Agent tool).
-2. Agent chạy `scripts/project.py qa <ten>`, xem từng `work/page_NN.png`, trả về danh sách sửa lỗi theo ID kèm lệnh slash.
-3. Chuyển danh sách đó cho người dùng, giữ nguyên ID và lệnh; không tự chạy các lệnh sửa trừ khi người dùng đồng ý.
-4. `pass: true`: đề xuất `/export-pattern <ten>`. Ngược lại: sửa rồi chạy lại `/qa <ten>`.
-5. `ok: false` (`NOT_UNFOLDED`, `LAYOUT_STALE`): nêu lệnh cần chạy trước (`/unfold` hoặc `/pack`).
+1. Requires `<name>`. Hand off to agent `print-qa` (Agent tool).
+2. The agent runs `scripts/project.py qa <name>`, looks at each `work/page_NN.png`, and returns a fix list by ID with slash commands.
+3. Pass that list to the user, keeping IDs and commands as they are; do not run the fix commands unless the user agrees.
+4. `pass: true`: suggest `/export-pattern <name>`. Otherwise: fix, then run `/qa <name>` again.
+5. `ok: false` (`NOT_UNFOLDED`, `LAYOUT_STALE`): name the command to run first (`/unfold` or `/pack`).

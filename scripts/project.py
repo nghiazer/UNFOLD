@@ -66,7 +66,7 @@ def _script(modname: str):
     except ModuleNotFoundError as exc:
         if exc.name == modname:
             raise UnfoldError(
-                "MODULE_MISSING", f"Chưa có scripts/{modname}.py; không thể chạy bước này.", {"module": modname}
+                "MODULE_MISSING", f"scripts/{modname}.py is missing; this step cannot run.", {"module": modname}
             ) from None
         raise
 
@@ -136,7 +136,7 @@ def _preview(name: str, res: _Result) -> bool:
         res.add(_script("render_preview").run(name, "auto"))
         return True
     except UnfoldError as err:
-        res.warnings.append(warn("PREVIEW_FAILED", f"Không cập nhật được ảnh xem trước: {err.message}", reason=err.code))
+        res.warnings.append(warn("PREVIEW_FAILED", f"Could not update the preview image: {err.message}", reason=err.code))
         return False
 
 
@@ -146,7 +146,7 @@ def _check_edge_exists(paths: common.ProjectPaths, edge_id: str) -> None:
     n = int(edge_id[1:])
     if not (1 <= n <= len(et.ids)):
         raise UnfoldError(
-            "UNKNOWN_ID", f"Cạnh {edge_id} không tồn tại (mô hình có {len(et.ids)} cạnh).",
+            "UNKNOWN_ID", f"Edge {edge_id} does not exist (the model has {len(et.ids)} edges).",
             {"edge": edge_id, "edges": len(et.ids)},
         )
 
@@ -223,14 +223,14 @@ def _companions(src: Path) -> list[Path]:
 def cmd_new(name: str, path_3d: str) -> dict:
     paths = common.get_paths(name, must_exist=False)
     if paths.root.exists():
-        raise UnfoldError("PROJECT_EXISTS", f"Project '{name}' đã tồn tại.", {"name": name, "path": str(paths.root)})
+        raise UnfoldError("PROJECT_EXISTS", f"Project '{name}' already exists.", {"name": name, "path": str(paths.root)})
     src = Path(path_3d).expanduser()
     if not src.is_file():
-        raise UnfoldError("INPUT_NOT_FOUND", f"Không tìm thấy file 3D: {path_3d}", {"path": str(path_3d)})
+        raise UnfoldError("INPUT_NOT_FOUND", f"3D file not found: {path_3d}", {"path": str(path_3d)})
     if src.suffix.lower() not in MESH_EXTENSIONS:
         raise UnfoldError(
             "UNSUPPORTED_FORMAT",
-            f"Định dạng {src.suffix or '(không có)'} chưa hỗ trợ (dùng {', '.join(sorted(MESH_EXTENSIONS))}).",
+            f"Format {src.suffix or '(none)'} is not supported (use {', '.join(sorted(MESH_EXTENSIONS))}).",
             {"suffix": src.suffix},
         )
     src = src.resolve()
@@ -238,7 +238,7 @@ def cmd_new(name: str, path_3d: str) -> dict:
     try:
         paths.root.mkdir()
     except FileExistsError:
-        raise UnfoldError("PROJECT_EXISTS", f"Project '{name}' đã tồn tại.", {"name": name}) from None
+        raise UnfoldError("PROJECT_EXISTS", f"Project '{name}' already exists.", {"name": name}) from None
     try:
         paths.input.mkdir()
         paths.work.mkdir()
@@ -388,21 +388,21 @@ def cmd_island(name: str, island_arg: str, page: int | None, rotate: float | Non
     state = common.load_state(paths)
     iid = common.normalize_id(island_arg)
     if not iid.startswith("I"):
-        raise UnfoldError("BAD_ID", f"Cần mã đảo (I1, I2…), nhận {island_arg!r}.", {"id": island_arg})
+        raise UnfoldError("BAD_ID", f"Expected an island ID (I1, I2…), got {island_arg!r}.", {"id": island_arg})
     if not paths.unfold.exists():
-        raise UnfoldError("NOT_UNFOLDED", "Chưa có work/unfold.json; hãy chạy unfold trước.")
+        raise UnfoldError("NOT_UNFOLDED", "work/unfold.json is missing; run unfold first.")
     if not paths.layout.exists():
-        raise UnfoldError("NOT_PACKED", "Chưa có work/layout.json; hãy chạy pack_layout trước.")
+        raise UnfoldError("NOT_PACKED", "work/layout.json is missing; run pack_layout first.")
     unfold = common.read_json(paths.unfold)
     layout = common.read_json(paths.layout)
     island = next((i for i in unfold.get("islands", []) if i["id"] == iid), None)
     if island is None:
-        raise UnfoldError("ID_NOT_FOUND", f"Không có đảo {iid}.", {"island": iid, "islands": [i["id"] for i in unfold.get("islands", [])]})
+        raise UnfoldError("ID_NOT_FOUND", f"Island {iid} does not exist.", {"island": iid, "islands": [i["id"] for i in unfold.get("islands", [])]})
     faces = sorted(int(f) for f in island["faces"])
     fset = set(faces)
     place = next((p for p in layout.get("placements", []) if p["island"] == iid), None)
     if place is None:
-        raise UnfoldError("NOT_PACKED", f"Đảo {iid} chưa có trong layout.json; hãy chạy lại pack_layout.", {"island": iid})
+        raise UnfoldError("NOT_PACKED", f"Island {iid} is not in layout.json; re-run pack_layout.", {"island": iid})
 
     new_state = copy.deepcopy(state)
     locks: list = new_state["overrides"]["islands"]
@@ -411,7 +411,7 @@ def cmd_island(name: str, island_arg: str, page: int | None, rotate: float | Non
 
     if unlock:
         if idx is None:
-            res.warnings.append(warn("NOT_LOCKED", f"Đảo {iid} không bị khóa; không có gì để mở.", island=iid))
+            res.warnings.append(warn("NOT_LOCKED", f"Island {iid} is not locked; nothing to unlock.", island=iid))
             return res.payload(name, {"island": iid, "locked": False, "changed": False})
         del locks[idx]
         lock = None
@@ -424,7 +424,7 @@ def cmd_island(name: str, island_arg: str, page: int | None, rotate: float | Non
         elif rotate is not None:
             pts = _island_points(unfold, island)
             if len(pts) == 0:
-                raise UnfoldError("ISLAND_EMPTY", f"Đảo {iid} không có hình học.", {"island": iid})
+                raise UnfoldError("ISLAND_EMPTY", f"Island {iid} has no geometry.", {"island": iid})
             rp = _rot(pts, new_rot)
             w, h = (rp.max(axis=0) - rp.min(axis=0))
             cx = float(place["x"]) + float(place["w"]) / 2.0
@@ -501,14 +501,14 @@ def cmd_status(name: str) -> dict:
         try:
             report = common.read_json(paths.mesh_report)
         except UnfoldError:
-            add_stale(paths.mesh_report, "không đọc được")
+            add_stale(paths.mesh_report, "unreadable")
         else:
             if norm_hash and report.get("mesh_hash") != norm_hash:
-                add_stale(paths.mesh_report, "không khớp normalized.obj")
+                add_stale(paths.mesh_report, "does not match normalized.obj")
             collect("mesh_report", report.get("warnings"))
             cx = report.get("complexity") or {}
             if cx.get("needs_decimation") and not report.get("decimation"):
-                outstanding.append(warn("NEEDS_DECIMATION", "Mô hình quá nhiều mặt; nên giảm mặt trước khi trải.", source="mesh_report"))
+                outstanding.append(warn("NEEDS_DECIMATION", "The model has too many faces; decimate it before unfolding.", source="mesh_report"))
 
     unfold: dict = {}
     unfold_fresh = False
@@ -516,13 +516,13 @@ def cmd_status(name: str) -> dict:
         try:
             unfold = common.read_json(paths.unfold)
         except UnfoldError:
-            add_stale(paths.unfold, "không đọc được")
+            add_stale(paths.unfold, "unreadable")
         else:
             reasons = []
             if not have["normalized"]:
-                reasons.append("thiếu normalized.obj")
+                reasons.append("normalized.obj is missing")
             elif unfold.get("mesh_hash") != norm_hash:
-                reasons.append("mesh đã đổi")
+                reasons.append("mesh changed")
             us = unfold.get("settings") or {}
             for key in ("height_mm", "flap_width_mm", "fold_threshold_deg", "margin_mm"):
                 if key in us and not _close(us[key], s.get(key)):
@@ -543,15 +543,15 @@ def cmd_status(name: str) -> dict:
         try:
             layout = common.read_json(paths.layout)
         except UnfoldError:
-            add_stale(paths.layout, "không đọc được")
+            add_stale(paths.layout, "unreadable")
         else:
             reasons = []
             if not have["unfold"]:
-                reasons.append("thiếu unfold.json")
+                reasons.append("unfold.json is missing")
             elif not unfold_fresh:
-                reasons.append("unfold.json đã cũ")
+                reasons.append("unfold.json is out of date")
             elif layout.get("unfold_hash") != common.file_hash(paths.unfold):
-                reasons.append("không khớp unfold.json")
+                reasons.append("does not match unfold.json")
             lp = (layout.get("paper") or {}).get("name")
             if lp and str(lp).lower() != str(s.get("paper")).lower():
                 reasons.append(f"paper: {lp} → {s.get('paper')}")
@@ -573,9 +573,9 @@ def cmd_status(name: str) -> dict:
     unfold_preview_fresh = False
     if have["unfold"]:
         if not have["unfold_preview"]:
-            stale.append({"file": paths.rel(paths.unfold_preview), "reason": "chưa có"})
+            stale.append({"file": paths.rel(paths.unfold_preview), "reason": "missing"})
         elif older(paths.unfold_preview, paths.unfold):
-            add_stale(paths.unfold_preview, "cũ hơn unfold.json")
+            add_stale(paths.unfold_preview, "older than unfold.json")
         else:
             unfold_preview_fresh = True
     pages_preview_fresh = bool(layout) and layout_fresh
@@ -584,19 +584,19 @@ def cmd_status(name: str) -> dict:
             png = paths.page_png(int(n))
             if not png.exists():
                 pages_preview_fresh = False
-                stale.append({"file": paths.rel(png), "reason": "chưa có"})
+                stale.append({"file": paths.rel(png), "reason": "missing"})
             elif older(png, paths.layout):
                 pages_preview_fresh = False
-                add_stale(png, "cũ hơn layout.json")
+                add_stale(png, "older than layout.json")
 
     export_fresh = have["pdf"] and have["svg"]
     for p in (paths.pdf, paths.svg):
         if p.exists() and have["layout"]:
             if not layout_fresh:
-                add_stale(p, "layout đã cũ")
+                add_stale(p, "layout is out of date")
                 export_fresh = False
             elif older(p, paths.layout):
-                add_stale(p, "cũ hơn layout.json")
+                add_stale(p, "older than layout.json")
                 export_fresh = False
     if not have["layout"]:
         export_fresh = False
@@ -659,9 +659,9 @@ def cmd_status(name: str) -> dict:
         summary["charts"] = {k: charts.get(k) for k in ("source", "merged", "released_seams")}
     if qa_errors:
         summary["qa_errors"] = qa_errors
-        summary["message"] = "Đã xuất nhưng QA còn lỗi; chưa nên in. Chạy /qa để xem lệnh sửa."
+        summary["message"] = "Exported, but QA still reports errors; do not print yet. Run /qa to see the fix commands."
     if ready:
-        summary["message"] = "Bản mẫu đã sẵn sàng để in (in ở 100%, đo thước 50 mm sau khi in)."
+        summary["message"] = "The pattern is ready to print (print at 100%, then measure the 50 mm ruler)."
     files = [paths.rel(getattr(paths, k)) for k, v in have.items() if v]
     return {"project": name, "summary": summary, "warnings": outstanding, "files": files}
 
@@ -677,7 +677,7 @@ def _r(x, nd=3):
 def cmd_show(name: str, what: list[str], show_all: bool = False, offset: int = 0, limit: int | None = None) -> dict:
     paths = common.get_paths(name)
     if not paths.unfold.exists():
-        raise UnfoldError("NOT_UNFOLDED", "Chưa có work/unfold.json; hãy chạy /unfold trước.")
+        raise UnfoldError("NOT_UNFOLDED", "work/unfold.json is missing; run /unfold first.")
     unfold = common.read_json(paths.unfold)
     layout = common.read_json(paths.layout) if paths.layout.exists() else None
     edges = {e["id"]: e for e in unfold.get("edges", [])}
@@ -747,10 +747,10 @@ def cmd_show(name: str, what: list[str], show_all: bool = False, offset: int = 0
             try:
                 nid = common.normalize_id(w)
             except UnfoldError:
-                raise UnfoldError("ID_NOT_FOUND", f"Không hiểu '{w}' (dùng E012, P003, I2, pairs, islands, folds).", {"id": w}) from None
+                raise UnfoldError("ID_NOT_FOUND", f"Unrecognised '{w}' (use E012, P003, I2, pairs, islands, folds).", {"id": w}) from None
             table, fn = {"E": (edges, edge_rec), "P": (pairs, pair_rec), "I": (islands, island_rec)}[nid[0]]
             if nid not in table:
-                raise UnfoldError("ID_NOT_FOUND", f"Không có {nid} trong unfold.json.", {"id": nid})
+                raise UnfoldError("ID_NOT_FOUND", f"{nid} is not in unfold.json.", {"id": nid})
             items.append(fn(table[nid]))
     total = len(items)
     offset = max(0, int(offset or 0))
@@ -763,7 +763,7 @@ def cmd_show(name: str, what: list[str], show_all: bool = False, offset: int = 0
     if offset + len(page) < total:
         summary["truncated"] = True
         summary["next_offset"] = offset + len(page)
-        summary["hint"] = f"Còn {total - offset - len(page)} mục: thêm --all, hoặc --offset {offset + len(page)}."
+        summary["hint"] = f"{total - offset - len(page)} more items: add --all, or --offset {offset + len(page)}."
     return {"project": name, "summary": summary, "warnings": [], "files": []}
 
 
@@ -864,7 +864,7 @@ def _check_labels(paths: common.ProjectPaths, layout: dict, unfold: dict, name: 
         except UnfoldError:
             labels = None
     if not isinstance(labels, dict) or labels.get("layout_hash") != common.file_hash(paths.layout):
-        iss.add("info", "LABELS_NOT_RENDERED", "Chưa có nhãn in khớp layout hiện tại (work/labels.json thiếu hoặc cũ); chưa kiểm tra nhãn.",
+        iss.add("info", "LABELS_NOT_RENDERED", "No printed labels match the current layout (work/labels.json missing or out of date); labels were not checked.",
                 f"{SLASH['layout']} {name}")
         return
     pair_sides: dict[str, list[bool]] = {}
@@ -885,22 +885,22 @@ def _check_labels(paths: common.ProjectPaths, layout: dict, unfold: dict, name: 
         if all(flags):
             continue
         length = float(p.get("length_mm") or 0.0)
-        sug = f"{SLASH['unfold']} {name} --height <lớn hơn>"
+        sug = f"{SLASH['unfold']} {name} --height <larger>"
         if length < 10.0 and eid:
-            sug += f"; hoặc nối cạnh ngắn: {SLASH['seam']} {name} join {eid}"
+            sug += f"; or join the short edge: {SLASH['seam']} {name} join {eid}"
         isl = [s_.get("island") for s_ in sides]
         if not any(flags):
-            iss.add("error", "PAIR_UNLABELED", f"{pid} (cạnh {eid}, dài {length:.2f} mm) không có mã ID in ở phía nào.", sug,
+            iss.add("error", "PAIR_UNLABELED", f"{pid} (edge {eid}, {length:.2f} mm long) has no printed ID on either side.", sug,
                     pair=pid, edge=eid, islands=isl)
         else:
             missing = [k for k, v in enumerate(flags) if not v]
             same = len(isl) == 2 and isl[0] == isl[1]
             iss.add("info" if same else "warning", "PAIR_HALF_LABELED",
-                    f"{pid} thiếu mã ID ở một phía ({'cùng mảnh' if same else 'giữa hai mảnh khác nhau'}).", None if same else sug,
+                    f"{pid} is missing its ID on one side ({'same island' if same else 'between two different islands'}).", None if same else sug,
                     pair=pid, edge=eid, islands=isl, missing_side=missing[0])
     for isl in unfold.get("islands", []):
         if isl["id"] not in island_ok:
-            iss.add("error", "ISLAND_UNLABELED", f"Mảnh {isl['id']} không có mã ID in.", f"{SLASH['layout']} {name}", island=isl["id"])
+            iss.add("error", "ISLAND_UNLABELED", f"Island {isl['id']} has no printed ID.", f"{SLASH['layout']} {name}", island=isl["id"])
 
 
 def cmd_qa(name: str) -> dict:
@@ -913,7 +913,7 @@ def cmd_qa(name: str) -> dict:
     paths = common.get_paths(name)
     V, F = common.load_normalized(paths)  # NOT_PREPARED
     if not paths.unfold.exists():
-        raise UnfoldError("NOT_UNFOLDED", "Chưa có work/unfold.json; hãy chạy /unfold trước.")
+        raise UnfoldError("NOT_UNFOLDED", "work/unfold.json is missing; run /unfold first.")
     unfold = common.read_json(paths.unfold)
     layout = common.read_json(paths.layout) if paths.layout.exists() else None
     state = common.load_state(paths)
@@ -922,16 +922,16 @@ def cmd_qa(name: str) -> dict:
 
     norm_hash = common.file_hash(paths.normalized)
     if unfold.get("mesh_hash") != norm_hash:
-        iss.add("error", "UNFOLD_STALE", "unfold.json không khớp normalized.obj hiện tại.", f"{SLASH['unfold']} {name}")
+        iss.add("error", "UNFOLD_STALE", "unfold.json does not match the current normalized.obj.", f"{SLASH['unfold']} {name}")
     scale = float(unfold.get("scale") or 0.0)
     if not scale > 0:
-        iss.add("error", "BAD_SCALE", f"scale không hợp lệ: {unfold.get('scale')!r}.")
+        iss.add("error", "BAD_SCALE", f"Invalid scale: {unfold.get('scale')!r}.")
         scale = 1.0
     thr = float((unfold.get("settings") or {}).get("fold_threshold_deg", state["settings"]["fold_threshold_deg"]))
     zext = float(V[:, 2].max() - V[:, 2].min()) if len(V) else 0.0
     h_mm = (unfold.get("settings") or {}).get("height_mm")
     if zext > 0 and h_mm and abs(h_mm / zext - scale) > 1e-6 * max(1.0, scale):
-        iss.add("warning", "SCALE_VS_HEIGHT", f"scale={scale:g} không bằng height_mm/chiều cao Z = {h_mm / zext:g}.")
+        iss.add("warning", "SCALE_VS_HEIGHT", f"scale={scale:g} does not equal height_mm / Z height = {h_mm / zext:g}.")
 
     et = common.edge_table(F)
     nF = len(F)
@@ -949,55 +949,55 @@ def cmd_qa(name: str) -> dict:
             f = int(tri["face"])
             got.append(f)
             if not (0 <= f < nF):
-                iss.add("error", "TRIANGLE_FACE_RANGE", f"Tam giác tham chiếu mặt {f} ngoài phạm vi.", island=iid, face=f)
+                iss.add("error", "TRIANGLE_FACE_RANGE", f"A triangle references face {f}, which is out of range.", island=iid, face=f)
                 continue
             pts = np.asarray(tri["points"], dtype=float).reshape(3, 2)
             if f in tri_pts:
-                iss.add("error", "FACE_DUPLICATE", f"Mặt {f} xuất hiện nhiều hơn một lần.", island=iid, face=f)
+                iss.add("error", "FACE_DUPLICATE", f"Face {f} appears more than once.", island=iid, face=f)
             tri_pts[f] = pts
             if [int(v) for v in tri["vertices"]] != [int(v) for v in F[f]]:
-                iss.add("error", "TRIANGLE_VERTICES", f"Đỉnh của mặt {f} không khớp normalized.obj.", island=iid, face=f)
+                iss.add("error", "TRIANGLE_VERTICES", f"Vertices of face {f} do not match normalized.obj.", island=iid, face=f)
             a2 = 0.5 * ((pts[1, 0] - pts[0, 0]) * (pts[2, 1] - pts[0, 1]) - (pts[1, 1] - pts[0, 1]) * (pts[2, 0] - pts[0, 0]))
             a3 = area3[f] * scale * scale
             if a2 <= 0:
-                iss.add("error", "TRIANGLE_ORIENTATION", f"Mặt {f} bị lật/suy biến trong 2D (diện tích có dấu {a2:.6g}).", island=iid, face=f)
+                iss.add("error", "TRIANGLE_ORIENTATION", f"Face {f} is flipped/degenerate in 2D (signed area {a2:.6g}).", island=iid, face=f)
             if abs(abs(a2) - a3) > 1e-4 * a3 + eps:
-                iss.add("error", "AREA_MISMATCH", f"Mặt {f}: diện tích 2D {abs(a2):.6g} ≠ 3D×scale² {a3:.6g} mm².", island=iid, face=f)
+                iss.add("error", "AREA_MISMATCH", f"Face {f}: 2D area {abs(a2):.6g} ≠ 3D×scale² {a3:.6g} mm².", island=iid, face=f)
             for k in range(3):
                 l2 = float(np.linalg.norm(pts[(k + 1) % 3] - pts[k]))
                 l3 = float(np.linalg.norm(V[F[f][(k + 1) % 3]] - V[F[f][k]])) * scale
                 if abs(l2 - l3) > LEN_TOL_MM:
-                    iss.add("error", "EDGE_LENGTH", f"Mặt {f} cạnh {k}: 2D {l2:.6f} ≠ 3D×scale {l3:.6f} mm.", island=iid, face=f)
+                    iss.add("error", "EDGE_LENGTH", f"Face {f} edge {k}: 2D {l2:.6f} ≠ 3D×scale {l3:.6f} mm.", island=iid, face=f)
         island_tris[iid] = got
         if sorted(got) != listed:
-            iss.add("error", "ISLAND_FACES_MISMATCH", f"Danh sách faces của đảo {iid} không khớp các tam giác của nó.", island=iid)
+            iss.add("error", "ISLAND_FACES_MISMATCH", f"The faces list of island {iid} does not match its triangles.", island=iid)
     missing = sorted(set(range(nF)) - set(tri_pts))
     if missing:
-        iss.add("error", "FACE_MISSING", f"{len(missing)} mặt không nằm trong đảo nào (vd {missing[:5]}).", faces=missing[:20])
+        iss.add("error", "FACE_MISSING", f"{len(missing)} faces are in no island (e.g. {missing[:5]}).", faces=missing[:20])
 
     # ---- edges: table, length, fold sign/angle (recomputed from the mesh)
     edges = unfold.get("edges", [])
     by_id = {e["id"]: e for e in edges}
     if len(edges) != len(et.ids):
-        iss.add("error", "EDGE_COUNT", f"unfold.json có {len(edges)} cạnh, mesh có {len(et.ids)}.")
+        iss.add("error", "EDGE_COUNT", f"unfold.json has {len(edges)} edges, the mesh has {len(et.ids)}.")
     registry_pairs = set((state.get("pair_registry") or {}).values())
     id_index = {eid: k for k, eid in enumerate(et.ids)}
     for e in edges:
         eid = e["id"]
         if eid not in id_index:
-            iss.add("error", "EDGE_UNKNOWN", f"Cạnh {eid} không có trong bảng cạnh của mesh.", edge=eid)
+            iss.add("error", "EDGE_UNKNOWN", f"Edge {eid} is not in the mesh edge table.", edge=eid)
             continue
         k = id_index[eid]
         a, b = (int(x) for x in et.edges[k])
         if [int(x) for x in e.get("vertices", [])] != [a, b]:
-            iss.add("error", "EDGE_VERTICES", f"Cạnh {eid}: đỉnh {e.get('vertices')} ≠ ({a}, {b}).", edge=eid)
+            iss.add("error", "EDGE_VERTICES", f"Edge {eid}: vertices {e.get('vertices')} ≠ ({a}, {b}).", edge=eid)
         elen = float(np.linalg.norm(V[a] - V[b])) * scale
         if abs(e.get("length_mm", -1) - elen) > LEN_TOL_MM:
-            iss.add("error", "EDGE_LENGTH_REPORTED", f"Cạnh {eid}: length_mm {e.get('length_mm')} ≠ {elen:.6f}.", edge=eid)
+            iss.add("error", "EDGE_LENGTH_REPORTED", f"Edge {eid}: length_mm {e.get('length_mm')} ≠ {elen:.6f}.", edge=eid)
         ef = et.edge_faces[k]
         sides = e.get("sides", [])
         if len(ef) in (1, 2) and sorted(s["face"] for s in sides) != sorted(f for f, _ in ef):
-            iss.add("error", "SIDE_FACE_MISMATCH", f"Cạnh {eid}: các mặt ở sides không khớp mesh.", edge=eid)
+            iss.add("error", "SIDE_FACE_MISMATCH", f"Edge {eid}: the faces in sides do not match the mesh.", edge=eid)
         for s in sides:
             f = int(s["face"])
             loc = next((l for ff, l in ef if ff == f), None)
@@ -1005,7 +1005,7 @@ def cmd_qa(name: str) -> dict:
                 continue
             p0, p1 = tri_pts[f][loc], tri_pts[f][(loc + 1) % 3]
             if np.abs(np.asarray(s["a"]) - p0).max() > COORD_TOL_MM or np.abs(np.asarray(s["b"]) - p1).max() > COORD_TOL_MM:
-                iss.add("error", "SIDE_COORD_MISMATCH", f"Cạnh {eid}: toạ độ a→b của mặt {f} không khớp tam giác (sai chiều CCW?).", edge=eid, island=s.get("island"))
+                iss.add("error", "SIDE_COORD_MISMATCH", f"Edge {eid}: the a→b coordinates of face {f} do not match the triangle (wrong CCW direction?).", edge=eid, island=s.get("island"))
         kind = e.get("kind")
         if kind == "fold" and len(sides) == 2:
             s0, s1 = sides
@@ -1013,11 +1013,11 @@ def cmd_qa(name: str) -> dict:
                     and np.abs(np.asarray(s0["a"]) - np.asarray(s1["b"])).max() <= 1e-6
                     and np.abs(np.asarray(s0["b"]) - np.asarray(s1["a"])).max() <= 1e-6)
             if not same:
-                iss.add("error", "FOLD_NOT_JOINED", f"Cạnh {eid} là fold nhưng hai phía không trùng nhau trong 2D.", edge=eid)
+                iss.add("error", "FOLD_NOT_JOINED", f"Edge {eid} is a fold but its two sides do not coincide in 2D.", edge=eid)
         if kind == "seam" and not e.get("pair"):
-            iss.add("error", "SEAM_NO_PAIR", f"Cạnh {eid} là seam nhưng không có pair.", edge=eid)
+            iss.add("error", "SEAM_NO_PAIR", f"Edge {eid} is a seam but has no pair.", edge=eid)
         if kind == "seam" and e.get("pair") and registry_pairs and e["pair"] not in registry_pairs:
-            iss.add("warning", "PAIR_NOT_REGISTERED", f"{e['pair']} không có trong pair_registry của state.json.", edge=eid, pair=e["pair"])
+            iss.add("warning", "PAIR_NOT_REGISTERED", f"{e['pair']} is not in the pair_registry of state.json.", edge=eid, pair=e["pair"])
         if len(ef) == 2:
             f0, f1 = ef[0][0], ef[1][0]
             n0, n1 = normals[f0], normals[f1]
@@ -1025,63 +1025,63 @@ def cmd_qa(name: str) -> dict:
             mid = 0.5 * (V[a] + V[b])
             d = float((V[F[f1]].mean(axis=0) - mid) @ n0)
             if abs(e.get("angle_deg", -1) - ang) > ANGLE_TOL_DEG:
-                iss.add("error", "ANGLE_MISMATCH", f"Cạnh {eid}: angle_deg {e.get('angle_deg')} ≠ {ang:.4f}.", edge=eid)
+                iss.add("error", "ANGLE_MISMATCH", f"Edge {eid}: angle_deg {e.get('angle_deg')} ≠ {ang:.4f}.", edge=eid)
             if abs(ang - thr) > 1e-6:
                 exp_fold = "flat" if ang < thr else ("mountain" if d < 0 else "valley")
                 if e.get("fold") != exp_fold:
-                    iss.add("error", "FOLD_MISMATCH", f"Cạnh {eid}: fold={e.get('fold')} nhưng tính lại là {exp_fold} (góc {ang:.2f}°).", edge=eid)
+                    iss.add("error", "FOLD_MISMATCH", f"Edge {eid}: fold={e.get('fold')} but recomputed as {exp_fold} (angle {ang:.2f}°).", edge=eid)
                 if bool(e.get("visible")) != (exp_fold != "flat"):
-                    iss.add("error", "VISIBLE_MISMATCH", f"Cạnh {eid}: visible={e.get('visible')} không khớp fold={exp_fold}.", edge=eid)
+                    iss.add("error", "VISIBLE_MISMATCH", f"Edge {eid}: visible={e.get('visible')} does not match fold={exp_fold}.", edge=eid)
             if abs(d) > 1e-12 and "dihedral_deg" in e:
                 exp_d = 180.0 - ang if d < 0 else 180.0 + ang
                 if abs(e["dihedral_deg"] - exp_d) > ANGLE_TOL_DEG:
-                    iss.add("error", "DIHEDRAL_MISMATCH", f"Cạnh {eid}: dihedral_deg {e['dihedral_deg']} ≠ {exp_d:.4f}.", edge=eid)
+                    iss.add("error", "DIHEDRAL_MISMATCH", f"Edge {eid}: dihedral_deg {e['dihedral_deg']} ≠ {exp_d:.4f}.", edge=eid)
 
     # ---- pairs and flaps
     def tiny_sug(pid: str, eid: str) -> str:
         # Never suggest hiding: that would remove the only glue tab of the seam.
-        return (f"Tăng --flap-width hoặc --height (ví dụ {SLASH['unfold']} {name} --height <lớn hơn>); "
-                f"hoặc nối cạnh nếu được: {SLASH['seam']} {name} join {eid}")
+        return (f"Increase --flap-width or --height (for example {SLASH['unfold']} {name} --height <larger>); "
+                f"or join the edge if possible: {SLASH['seam']} {name} join {eid}")
     flap_pts: dict[str, np.ndarray] = {}
     flap_polys: dict[str, tuple[str, str, Polygon]] = {}  # pair -> (island, edge, polygon) for visible flaps
     for p in unfold.get("pairs", []):
         pid, eid = p["id"], p.get("edge")
         sides = p.get("sides", [])
         if len(sides) != 2:
-            iss.add("error", "PAIR_SIDES", f"{pid}: cần đúng 2 phía, có {len(sides)}.", pair=pid, edge=eid)
+            iss.add("error", "PAIR_SIDES", f"{pid}: exactly 2 sides are required, found {len(sides)}.", pair=pid, edge=eid)
             continue
         lens = [float(np.linalg.norm(np.asarray(s["b"]) - np.asarray(s["a"]))) for s in sides]
         ref = by_id.get(eid)
         want = ref["length_mm"] if ref else p.get("length_mm", lens[0])
         if abs(lens[0] - lens[1]) > LEN_TOL_MM or any(abs(l - want) > LEN_TOL_MM for l in lens):
-            iss.add("error", "PAIR_LENGTH_MISMATCH", f"{pid}: hai mép dán dài {lens[0]:.4f} và {lens[1]:.4f} mm (cạnh {want:.4f}).", pair=pid, edge=eid)
+            iss.add("error", "PAIR_LENGTH_MISMATCH", f"{pid}: the two glue edges are {lens[0]:.4f} and {lens[1]:.4f} mm long (edge {want:.4f}).", pair=pid, edge=eid)
         if ref is None or ref.get("kind") != "seam":
-            iss.add("error", "PAIR_EDGE_KIND", f"{pid}: cạnh {eid} không phải seam.", pair=pid, edge=eid)
+            iss.add("error", "PAIR_EDGE_KIND", f"{pid}: edge {eid} is not a seam.", pair=pid, edge=eid)
         elif ref.get("fold") != p.get("fold"):
-            iss.add("warning", "PAIR_FOLD_MISMATCH", f"{pid}: fold {p.get('fold')} ≠ cạnh {ref.get('fold')}.", pair=pid, edge=eid)
+            iss.add("warning", "PAIR_FOLD_MISMATCH", f"{pid}: fold {p.get('fold')} ≠ edge {ref.get('fold')}.", pair=pid, edge=eid)
         fl = p.get("flap")
         if not fl:
-            iss.add("error", "PAIR_NO_FLAP", f"{pid}: thiếu đối tượng flap (mỗi cặp phải có đúng một).", pair=pid, edge=eid)
+            iss.add("error", "PAIR_NO_FLAP", f"{pid}: flap object missing (every pair must have exactly one).", pair=pid, edge=eid)
             continue
         poly_pts = np.asarray(fl["polygon"], dtype=float).reshape(-1, 2)
         side = sides[int(fl["side"])]
         a, b = np.asarray(side["a"], float), np.asarray(side["b"], float)
         if np.abs(poly_pts[0] - a).max() > 1e-6 or np.abs(poly_pts[1] - b).max() > 1e-6:
-            iss.add("error", "FLAP_BASE_MISMATCH", f"{pid}: đáy flap không trùng mép {side['island']}.", pair=pid, edge=eid, island=side["island"])
+            iss.add("error", "FLAP_BASE_MISMATCH", f"{pid}: the flap base does not coincide with the edge of {side['island']}.", pair=pid, edge=eid, island=side["island"])
         cen = poly_pts.mean(axis=0)
         if float((b - a)[0] * (cen - a)[1] - (b - a)[1] * (cen - a)[0]) >= 0:
-            iss.add("error", "FLAP_INWARD", f"{pid}: flap nằm phía trong mặt (phải hướng ra ngoài).", f"{SLASH['flap']} {name} flip {pid}", pair=pid, edge=eid, island=side["island"])
+            iss.add("error", "FLAP_INWARD", f"{pid}: the flap lies on the inside of the face (it must point outward).", f"{SLASH['flap']} {name} flip {pid}", pair=pid, edge=eid, island=side["island"])
         if fl.get("island") != side["island"] or fl.get("face") != side["face"]:
-            iss.add("error", "FLAP_SIDE_MISMATCH", f"{pid}: island/face của flap không khớp phía {fl['side']}.", pair=pid, edge=eid)
+            iss.add("error", "FLAP_SIDE_MISMATCH", f"{pid}: the flap's island/face does not match side {fl['side']}.", pair=pid, edge=eid)
         hgt = float(fl.get("height_mm", 0.0))
         if not fl.get("hidden"):
             if hgt < TINY_FLAP_MM:
-                iss.add("warning", "TINY_FLAP", f"{pid}: flap cao chỉ {hgt:.2f} mm, khó dán.", tiny_sug(pid, eid), pair=pid, edge=eid, island=side["island"])
+                iss.add("warning", "TINY_FLAP", f"{pid}: the flap is only {hgt:.2f} mm tall, hard to glue.", tiny_sug(pid, eid), pair=pid, edge=eid, island=side["island"])
             if len(poly_pts) >= 4:
                 base = float(np.linalg.norm(poly_pts[1] - poly_pts[0]))
                 top = float(np.linalg.norm(poly_pts[2] - poly_pts[3]))
                 if base > 0 and top < 0.3 * base - 1e-6:
-                    iss.add("warning", "TINY_FLAP", f"{pid}: đỉnh flap chỉ bằng {100 * top / base:.0f}% đáy.", tiny_sug(pid, eid), pair=pid, edge=eid, island=side["island"])
+                    iss.add("warning", "TINY_FLAP", f"{pid}: the flap tip is only {100 * top / base:.0f}% of its base.", tiny_sug(pid, eid), pair=pid, edge=eid, island=side["island"])
             poly = Polygon(poly_pts)
             if not poly.is_valid:
                 poly = poly.buffer(0)
@@ -1097,8 +1097,8 @@ def cmd_qa(name: str) -> dict:
                 continue
             ang = _interior_angles(r)
             for k in np.nonzero((ang > 0.0) & (ang < NARROW_CORNER_DEG))[0]:
-                iss.add("warning", "NARROW_CORNER", f"Đảo {isl['id']}: góc nhọn {ang[k]:.1f}° tại ({r[k][0]:.2f}, {r[k][1]:.2f}) mm, khó gấp/cắt.",
-                        f"{SLASH['seam']} {name} join <cạnh> (nối bớt) hoặc giảm số mặt", island=isl["id"],
+                iss.add("warning", "NARROW_CORNER", f"Island {isl['id']}: sharp corner {ang[k]:.1f}° at ({r[k][0]:.2f}, {r[k][1]:.2f}) mm, hard to fold/cut.",
+                        f"{SLASH['seam']} {name} join <edge> (join some edges) or reduce the face count", island=isl["id"],
                         angle_deg=round(float(ang[k]), 2), at=[round(float(r[k][0]), 3), round(float(r[k][1]), 3)])
 
     # ---- short edges (anything visible: seam, boundary, visible fold)
@@ -1111,7 +1111,7 @@ def cmd_qa(name: str) -> dict:
         visible = len(et.edge_faces[k]) != 2 or e.get("fold") != "flat"
         if visible and elen < SHORT_EDGE_MM:
             sug = f"{SLASH['seam']} {name} join {e['id']}" if e.get("kind") == "seam" else None
-            iss.add("warning", "SHORT_EDGE", f"Cạnh {e['id']} chỉ dài {elen:.2f} mm (< {SHORT_EDGE_MM:g}).", sug,
+            iss.add("warning", "SHORT_EDGE", f"Edge {e['id']} is only {elen:.2f} mm long (< {SHORT_EDGE_MM:g}).", sug,
                     edge=e["id"], pair=e.get("pair"), length_mm=round(elen, 3))
 
     # ---- overlaps inside islands (faces; flaps vs faces and flaps)
@@ -1127,20 +1127,20 @@ def cmd_qa(name: str) -> dict:
             if i < j:
                 ar = _convex_overlap_area(tri_pts[items[i][0]], tri_pts[items[j][0]])
                 if ar > eps:
-                    iss.add("error", "FACE_OVERLAP", f"Đảo {iid}: mặt {items[i][0]} và {items[j][0]} chồng nhau {ar:.4g} mm².",
+                    iss.add("error", "FACE_OVERLAP", f"Island {iid}: faces {items[i][0]} and {items[j][0]} overlap by {ar:.4g} mm².",
                             island=iid, faces=[items[i][0], items[j][0]], area_mm2=round(ar, 6))
     items_flaps = list(flap_polys.items())
     for pid, (iid, eid, poly) in items_flaps:
         for f, g in tri_polys.get(iid, []):
             if poly.intersects(g) and _convex_overlap_area(flap_pts[pid], tri_pts[f]) > eps:
-                iss.add("warning", "FLAP_OVERLAP", f"{pid}: flap chồng lên mặt {f} (đảo {iid}).",
+                iss.add("warning", "FLAP_OVERLAP", f"{pid}: the flap overlaps face {f} (island {iid}).",
                         f"{SLASH['flap']} {name} flip {pid}", pair=pid, edge=eid, island=iid, face=f)
                 break
     for x in range(len(items_flaps)):
         for y in range(x + 1, len(items_flaps)):
             (p1, (i1, _e1, g1)), (p2, (i2, _e2, g2)) = items_flaps[x], items_flaps[y]
             if i1 == i2 and g1.intersects(g2) and _convex_overlap_area(flap_pts[p1], flap_pts[p2]) > eps:
-                iss.add("warning", "FLAP_OVERLAP", f"Hai flap {p1} và {p2} chồng nhau (đảo {i1}).",
+                iss.add("warning", "FLAP_OVERLAP", f"Flaps {p1} and {p2} overlap (island {i1}).",
                         f"{SLASH['flap']} {name} flip {p1}", pair=p1, other_pair=p2, island=i1)
 
     # ---- island footprint + bbox convention
@@ -1155,14 +1155,14 @@ def cmd_qa(name: str) -> dict:
             bb = isl.get("bbox")
             if bb and (abs(minx) > 1e-6 or abs(miny) > 1e-6 or abs(bb[2] - maxx) > 1e-4 or abs(bb[3] - maxy) > 1e-4):
                 iss.add("warning", "ISLAND_BBOX_MISMATCH",
-                        f"Đảo {iid}: bbox {bb} không khớp hình học (min=({minx:.3f}, {miny:.3f}), max=({maxx:.3f}, {maxy:.3f})).", island=iid)
+                        f"Island {iid}: bbox {bb} does not match the geometry (min=({minx:.3f}, {miny:.3f}), max=({maxx:.3f}, {maxy:.3f})).", island=iid)
 
     # ---- page level
     if layout is None:
-        iss.add("info", "NOT_PACKED", "Chưa có layout.json; chỉ kiểm tra phần unfold.", f"{SLASH['layout']} {name}")
+        iss.add("info", "NOT_PACKED", "layout.json is missing; only the unfold part was checked.", f"{SLASH['layout']} {name}")
     else:
         if layout.get("unfold_hash") != common.file_hash(paths.unfold):
-            iss.add("error", "LAYOUT_STALE", "layout.json không khớp unfold.json hiện tại.", f"{SLASH['layout']} {name}")
+            iss.add("error", "LAYOUT_STALE", "layout.json does not match the current unfold.json.", f"{SLASH['layout']} {name}")
         lp = layout.get("paper") or {}
         pw, ph = lp.get("width_mm"), lp.get("height_mm")
         if pw is None or ph is None:
@@ -1176,7 +1176,7 @@ def cmd_qa(name: str) -> dict:
             iid = pl["island"]
             seen.add(iid)
             if iid not in foot_local:
-                iss.add("error", "PLACEMENT_UNKNOWN_ISLAND", f"Placement của {iid} không có đảo tương ứng.", island=iid)
+                iss.add("error", "PLACEMENT_UNKNOWN_ISLAND", f"Placement of {iid} has no matching island.", island=iid)
                 continue
             rot = math.radians(float(pl.get("rotation", 0.0)))
             c, s_ = math.cos(rot), math.sin(rot)
@@ -1185,24 +1185,24 @@ def cmd_qa(name: str) -> dict:
             minx, miny, maxx, maxy = geom.bounds
             for key, val in (("x", minx), ("y", miny), ("w", maxx - minx), ("h", maxy - miny)):
                 if key in pl and abs(pl[key] - val) > 1e-3:
-                    iss.add("warning", "PLACEMENT_BBOX_MISMATCH", f"Đảo {iid}: {key}={pl[key]} nhưng tính lại là {val:.3f}.", island=iid, page=pl.get("page"))
+                    iss.add("warning", "PLACEMENT_BBOX_MISMATCH", f"Island {iid}: {key}={pl[key]} but recomputed as {val:.3f}.", island=iid, page=pl.get("page"))
                     break
             page = int(pl.get("page", 1))
             if page < 1:
-                iss.add("error", "BAD_PAGE", f"Đảo {iid} ở trang {page}.", island=iid)
+                iss.add("error", "BAD_PAGE", f"Island {iid} is on page {page}.", island=iid)
             bounds = [round(minx, 3), round(miny, 3), round(maxx, 3), round(maxy, 3)]
             if minx < -tol or miny < -tol or maxx > pw + tol or maxy > ph + tol:
-                iss.add("error", "PAGE_OVERFLOW", f"Đảo {iid} (trang {page}) tràn ra ngoài tờ giấy {pw:g}×{ph:g} mm.",
-                        f"{SLASH['island']} {name} {iid} --rotate 90 (hoặc --page N)", island=iid, page=page, bounds=bounds)
+                iss.add("error", "PAGE_OVERFLOW", f"Island {iid} (page {page}) overflows the {pw:g}×{ph:g} mm sheet.",
+                        f"{SLASH['island']} {name} {iid} --rotate 90 (or --page N)", island=iid, page=page, bounds=bounds)
             elif minx < px0 - tol or miny < py0 - tol or maxx > px1 + tol or maxy > py1 + tol:
                 in_furn = (miny < py0 - tol and miny >= margin - tol
                            and minx >= px0 - tol and maxx <= px1 + tol and maxy <= py1 + tol)
-                iss.add("warning", "OUT_OF_MARGIN", f"Đảo {iid} (trang {page}) {'đè lên dải ruler/nhãn' if in_furn else 'vượt lề'}.",
+                iss.add("warning", "OUT_OF_MARGIN", f"Island {iid} (page {page}) {'covers the ruler/label strip' if in_furn else 'crosses the margin'}.",
                         f"{SLASH['island']} {name} {iid} --move X Y", island=iid, page=page, bounds=bounds)
             placed.setdefault(page, []).append((iid, geom))
         for iid in foot_local:
             if iid not in seen:
-                iss.add("error", "ISLAND_UNPLACED", f"Đảo {iid} chưa có trong layout.", f"{SLASH['layout']} {name}", island=iid)
+                iss.add("error", "ISLAND_UNPLACED", f"Island {iid} is not in the layout.", f"{SLASH['layout']} {name}", island=iid)
         for page, lst in placed.items():
             for x in range(len(lst)):
                 for y in range(x + 1, len(lst)):
@@ -1210,7 +1210,7 @@ def cmd_qa(name: str) -> dict:
                     if g1.intersects(g2):
                         ar = g1.intersection(g2).area
                         if ar > eps and g1.buffer(-OVERLAP_DEPTH_TOL_MM).intersection(g2.buffer(-OVERLAP_DEPTH_TOL_MM)).area > eps:
-                            iss.add("error", "ISLAND_OVERLAP", f"Đảo {i1} và {i2} chồng nhau {ar:.4g} mm² trên trang {page}.",
+                            iss.add("error", "ISLAND_OVERLAP", f"Islands {i1} and {i2} overlap by {ar:.4g} mm² on page {page}.",
                                     f"{SLASH['island']} {name} {i2} --move X Y", island=i1, other_island=i2, page=page, area_mm2=round(float(ar), 4))
 
         # ---- printed labels (work/labels.json, written by the renderers)
@@ -1227,7 +1227,7 @@ def cmd_qa(name: str) -> dict:
             shown.append(d)
     for code, cnt in counts_by_code.items():
         if cnt > QA_MAX_PER_CODE:
-            shown.append({"severity": "info", "code": "TRUNCATED", "message": f"{code}: chỉ hiện {QA_MAX_PER_CODE}/{cnt} mục.", "of": code, "total": cnt})
+            shown.append({"severity": "info", "code": "TRUNCATED", "message": f"{code}: showing only {QA_MAX_PER_CODE}/{cnt} items.", "of": code, "total": cnt})
     sev = {k: sum(1 for d in all_issues if d["severity"] == k) for k in order}
     summary = {"pass": sev["error"] == 0, "counts": sev, "counts_by_code": counts_by_code, "issues": shown}
     return {"project": name, "summary": summary, "warnings": [], "files": []}
@@ -1282,20 +1282,20 @@ def _dispatch(argv: list[str]) -> dict:
         return cmd_flap(a.name, a.action, a.pair_id)
     if a.cmd == "island":
         if a.unlock and (a.page is not None or a.rotate is not None or a.move is not None):
-            ap.error("--unlock không dùng cùng --page/--rotate/--move")
+            ap.error("--unlock cannot be combined with --page/--rotate/--move")
         if not a.unlock and a.page is None and a.rotate is None and a.move is None:
-            ap.error("cần ít nhất một trong --page, --rotate, --move, --unlock")
+            ap.error("at least one of --page, --rotate, --move, --unlock is required")
         for v in (a.rotate, *(a.move or ())):
             if v is not None and not math.isfinite(v):
-                ap.error("giá trị phải là số hữu hạn")
+                ap.error("the value must be a finite number")
         if a.page is not None and a.page < 1:
-            ap.error("--page phải ≥ 1")
+            ap.error("--page must be ≥ 1")
         return cmd_island(a.name, a.island_id, a.page, a.rotate, a.move, a.unlock)
     if a.cmd == "status":
         return cmd_status(a.name)
     if a.cmd == "show":
         if a.offset < 0 or (a.limit is not None and a.limit < 1):
-            ap.error("--offset phải ≥ 0 và --limit phải ≥ 1")
+            ap.error("--offset must be ≥ 0 and --limit must be ≥ 1")
         return cmd_show(a.name, a.what, a.all, a.offset, a.limit)
     return cmd_qa(a.name)
 

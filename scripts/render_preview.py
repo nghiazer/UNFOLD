@@ -1124,7 +1124,7 @@ def _place_pair_labels(scene, todo, prepared_regions, flap_polys, region_all, cr
                     out.append(_line_prim("leader", u, v, "flap", island=isl, pair=p["id"], edge=p["edge"], side=i))
     for _, p, i, isl, a, b in todo:
         if (p["id"], i) not in done:
-            warnings.append(warn("LABEL_OMITTED", f"Không đủ chỗ cho nhãn cặp mép {p['id']} trên mảnh {isl}.",
+            warnings.append(warn("LABEL_OMITTED", f"No room for the label of glue pair {p['id']} on island {isl}.",
                                  pair=p["id"], island=isl, edge=p["edge"], side=i, page=page))
     return out
 
@@ -1188,7 +1188,7 @@ def _furniture(W, H, margin, page, n_pages, name, scene_texts_only=False):
     prims.append(_text_prim("ruler", "50 mm", 3.0, ax_, ay_, 0.0, page=page))
     ruler_end = x1 + 2.5 + (w50[2] - w50[0])
 
-    label = f"{name} - trang {page}/{n_pages}" if name else f"trang {page}/{n_pages}"
+    label = f"{name} - page {page}/{n_pages}" if name else f"page {page}/{n_pages}"
     size = 3.0
     while size > 2.0 and (lambda e: e[2] - e[0])(text_extents(label, size)) > (W - m - ruler_end - 8) / 1.6:
         size -= 0.2
@@ -1200,13 +1200,13 @@ def _furniture(W, H, margin, page, n_pages, name, scene_texts_only=False):
 
     if page == 1:
         # print note between ruler and page label
-        note = "In ở tỷ lệ 100% (Actual size), không chọn Fit to page"
+        note = "Print at 100% (Actual size), do not use Fit to page"
         avail = label_left - ruler_end - 8
         ns = 2.6
         while ns > 1.8 and (lambda q: q[2] - q[0])(text_extents(note, ns)) > avail:
             ns -= 0.1
         if (lambda q: q[2] - q[0])(text_extents(note, ns)) > avail:
-            note = "In ở 100%, không Fit to page"
+            note = "Print at 100%, no Fit to page"
         q = text_extents(note, ns)
         nx = ruler_end + 6
         ax_, ay_ = anchor_for_center(note, ns, nx + (q[2] - q[0]) / 2, yl, 0.0)
@@ -1214,8 +1214,8 @@ def _furniture(W, H, margin, page, n_pages, name, scene_texts_only=False):
         # line legend
         yg = m + 9.0
         x = m + 1.0
-        items = [("cut", "Đường cắt"), ("mountain", "Gập lồi (mountain)"), ("valley", "Gập lõm (valley)"),
-                 ("flap", "Tai dán (cắt theo viền)")]
+        items = [("cut", "Cut line"), ("mountain", "Mountain fold"), ("valley", "Valley fold"),
+                 ("flap", "Glue flap (cut along outline)")]
         for style, caption in items:
             seg = (x, yg), (x + 9.0, yg)
             if style == "flap":
@@ -1319,7 +1319,7 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
             continue
         res = _place_island_label(scene, regions[isl], isl)
         if res is None:
-            warnings.append(warn("LABEL_OMITTED", f"Không đủ chỗ cho nhãn mảnh {isl}.", island=isl, page=page))
+            warnings.append(warn("LABEL_OMITTED", f"No room for the label of island {isl}.", island=isl, page=page))
             continue
         x, y, size, rot, poly = res
         scene.add_box(poly)
@@ -1590,10 +1590,10 @@ def _meta(key: str, warnings: list[dict], labels=None) -> dict:
 
 def run(name: str, which: str = "auto") -> dict:
     if which not in ("auto", "unfold", "pages"):
-        raise UnfoldError("BAD_ARGUMENT", f"Giá trị which không hợp lệ: {which!r} (auto|unfold|pages).", {"which": which})
+        raise UnfoldError("BAD_ARGUMENT", f"Invalid which value: {which!r} (auto|unfold|pages).", {"which": which})
     paths = common.get_paths(name)
     if not paths.unfold.is_file():
-        raise UnfoldError("NOT_UNFOLDED", "Chưa có work/unfold.json: chạy /unfold trước.", {})
+        raise UnfoldError("NOT_UNFOLDED", "work/unfold.json is missing: run /unfold first.", {})
     unfold = common.read_json(paths.unfold)
     code = _code_key()
     warnings: list[dict] = []
@@ -1603,7 +1603,7 @@ def run(name: str, which: str = "auto") -> dict:
     if which in ("auto", "unfold"):
         stale = paths.normalized.is_file() and unfold.get("mesh_hash") not in (None, common.file_hash(paths.normalized))
         if stale and which == "auto":
-            warnings.append(warn("UNFOLD_STALE", "unfold.json cũ so với normalized.obj, bỏ qua unfold_preview.png."))
+            warnings.append(warn("UNFOLD_STALE", "unfold.json is older than normalized.obj; skipping unfold_preview.png."))
         else:
             pls, W, H = unpacked_layout(unfold)
             dpi = min(PREVIEW_DPI, MAX_UNFOLD_PX * 25.4 / max(W, H))
@@ -1623,11 +1623,11 @@ def run(name: str, which: str = "auto") -> dict:
         layout, problem = _fresh_layout(paths, unfold)
         if problem == "missing":
             if which == "pages":
-                raise UnfoldError("NOT_PACKED", "Chưa có work/layout.json: chạy /pack trước.", {})
+                raise UnfoldError("NOT_PACKED", "work/layout.json is missing: run /pack first.", {})
         elif problem == "stale":
             if which == "pages":
-                raise UnfoldError("LAYOUT_STALE", "layout.json cũ so với unfold.json: chạy lại /pack.", {})
-            warnings.append(warn("LAYOUT_STALE", "layout.json cũ so với unfold.json, bỏ qua ảnh trang."))
+                raise UnfoldError("LAYOUT_STALE", "layout.json is older than unfold.json: re-run /pack.", {})
+            warnings.append(warn("LAYOUT_STALE", "layout.json is older than unfold.json; skipping page images."))
         else:
             W, H = float(layout["paper"]["width_mm"]), float(layout["paper"]["height_mm"])
             n_pages = len(layout["pages"])
@@ -1664,13 +1664,13 @@ def run(name: str, which: str = "auto") -> dict:
             summary["pair_sides_unlabeled"] = sum(1 for r in per_page.values() for q in r["pairs"].values()
                                                   for ok, on in zip(q["sides"], q["on_page"]) if on and not ok)
     if not files:
-        raise UnfoldError("NOTHING_TO_RENDER", "Không có gì để vẽ: chạy /unfold và /pack trước.", {})
+        raise UnfoldError("NOTHING_TO_RENDER", "Nothing to render: run /unfold and /pack first.", {})
     summary["labels_omitted"] = sum(1 for w in warnings if w["code"] == "LABEL_OMITTED")
     return {"project": name, "summary": summary, "warnings": warnings, "files": files}
 
 
 def _main(argv: list[str]) -> dict:
-    ap = argparse.ArgumentParser(prog="render_preview.py", description="Vẽ ảnh xem trước mảnh và các trang.")
+    ap = argparse.ArgumentParser(prog="render_preview.py", description="Render preview images of the islands and pages.")
     ap.add_argument("name")
     ap.add_argument("--which", choices=["auto", "unfold", "pages"], default="auto")
     args = ap.parse_args(argv)

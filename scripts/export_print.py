@@ -191,21 +191,21 @@ def _pdf(path: Path, pages: list[tuple[int, list[dict]]], W: float, H: float, ti
 def run(name: str) -> dict:
     paths = common.get_paths(name)
     if not paths.unfold.is_file():
-        raise UnfoldError("NOT_UNFOLDED", "Chưa có work/unfold.json: chạy /unfold trước.", {})
+        raise UnfoldError("NOT_UNFOLDED", "work/unfold.json is missing: run /unfold first.", {})
     if not paths.layout.is_file():
-        raise UnfoldError("NOT_PACKED", "Chưa có work/layout.json: chạy /pack trước.", {})
+        raise UnfoldError("NOT_PACKED", "work/layout.json is missing: run /pack first.", {})
     unfold = common.read_json(paths.unfold)
     layout = common.read_json(paths.layout)
     if paths.normalized.is_file() and unfold.get("mesh_hash") != common.file_hash(paths.normalized):
-        raise UnfoldError("MESH_CHANGED", "unfold.json không khớp normalized.obj hiện tại (đã chạy lại /prep?): "
-                          "chạy lại /unfold và /pack trước khi xuất.", {})
+        raise UnfoldError("MESH_CHANGED", "unfold.json does not match the current normalized.obj (was /prep re-run?): "
+                          "re-run /unfold and /pack before exporting.", {})
     if layout.get("unfold_hash") != common.file_hash(paths.unfold) or layout.get("mesh_hash") != unfold.get("mesh_hash"):
-        raise UnfoldError("LAYOUT_STALE", "layout.json cũ so với unfold.json: chạy lại /pack trước khi xuất.", {})
+        raise UnfoldError("LAYOUT_STALE", "layout.json is older than unfold.json: re-run /pack before exporting.", {})
 
     W, H = float(layout["paper"]["width_mm"]), float(layout["paper"]["height_mm"])
     numbers = [pg["number"] for pg in layout["pages"]]
     if not numbers:
-        raise UnfoldError("NOTHING_TO_EXPORT", "layout.json không có trang nào.", {})
+        raise UnfoldError("NOTHING_TO_EXPORT", "layout.json has no pages.", {})
     warnings: list[dict] = []
     pages: list[tuple[int, list[dict]]] = []
     report: dict = {}
@@ -256,7 +256,7 @@ def run(name: str) -> dict:
 
 
 def _main(argv: list[str]) -> dict:
-    ap = argparse.ArgumentParser(prog="export_print.py", description="Xuất PDF/SVG để in.")
+    ap = argparse.ArgumentParser(prog="export_print.py", description="Export a printable PDF/SVG.")
     ap.add_argument("name")
     args = ap.parse_args(argv)
     return run(args.name)

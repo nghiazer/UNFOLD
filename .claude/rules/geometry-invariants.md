@@ -1,12 +1,12 @@
-# Bất biến hình học
+# Geometry invariants
 
-Áp dụng cho mọi kết quả trải phẳng. Script phải đảm bảo, Claude phải kiểm lại bằng `project.py qa` và `project.py show`, không bằng mắt hay tính nhẩm.
+Apply to every unfolding result. Scripts must guarantee them; Claude must re-check with `project.py qa` and `project.py show`, not by eye or mental arithmetic.
 
-1. **Diện tích giữ nguyên**: diện tích mỗi tam giác 2D bằng tam giác 3D × `scale²`; so `stats.area_2d_mm2` với `stats.area_3d_mm2`.
-2. **Độ dài cạnh giữ nguyên**: `stats.max_edge_error_mm` phải xấp xỉ 0. Hai phía của một cặp mép (`pairs[].sides`) phải cùng độ dài.
-3. **Không lật gương**: diện tích có dấu của mọi tam giác 2D dương (CCW). Mặt in là mặt ngoài.
-4. **Không chồng lấn trong một mảnh**: các mặt của cùng một island không được giao nhau diện tích dương. Nối (`join`) gây chồng lấn bị từ chối với `JOIN_OVERLAP`; không ép.
-5. **Dấu gập lồi/gập lõm đúng công thức hợp đồng**: với mặt có pháp tuyến ngoài n1, điểm p trên cạnh chung, trọng tâm mặt kề c2: `dot(c2 - p, n1) < 0` là gập lồi (mountain), `> 0` là gập lõm (valley); `angle_deg < fold_threshold_deg` là flat (không vẽ). Không tự suy ra dấu từ hình ảnh.
-6. **Mỗi cặp mép đúng một tai dán**: mỗi `pairs[]` có đúng một đối tượng `flap` (có thể `hidden`), nằm ở một phía; không có hai tai dán cho cùng một cặp.
-7. **Tai dán không đè lên mặt hay tai dán khác**: nếu vẫn đè, `flap.overlaps` khác rỗng và có cảnh báo `FLAP_OVERLAP`; xử lý bằng `/edit-flap`.
-8. **Cạnh biên** (`kind: boundary`) không có cặp, không có tai dán.
+1. **Area preserved**: the area of every 2D triangle equals the 3D triangle × `scale²`; compare `stats.area_2d_mm2` with `stats.area_3d_mm2`.
+2. **Edge length preserved**: `stats.max_edge_error_mm` must be about 0. The two sides of a seam pair (`pairs[].sides`) must have the same length.
+3. **No mirroring**: the signed area of every 2D triangle is positive (CCW). The printed side is the outside.
+4. **No overlap inside a piece**: faces of the same island must not intersect with positive area. A `join` that causes overlap is rejected with `JOIN_OVERLAP`; do not force it.
+5. **Mountain/valley sign follows the contract formula**: for a face with outward normal n1, point p on the shared edge, and adjacent face centroid c2: `dot(c2 - p, n1) < 0` is a mountain fold, `> 0` is a valley fold; `angle_deg < fold_threshold_deg` is flat (not drawn). Never infer the sign from an image.
+6. **Exactly one glue flap per seam pair**: each `pairs[]` entry has exactly one `flap` object (it may be `hidden`), on one side; never two flaps for the same pair.
+7. **Glue flaps do not cover faces or other flaps**: if one still does, `flap.overlaps` is non-empty and there is a `FLAP_OVERLAP` warning; handle it with `/edit-flap`.
+8. **Boundary edges** (`kind: boundary`) have no pair and no glue flap.

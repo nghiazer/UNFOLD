@@ -11,7 +11,7 @@ say so and have it changed here first; do not diverge silently.
 - Front faces are CCW in 3D seen from outside, and CCW in 2D (positive signed area). Never mirrored. The printed side is the **outside** of the model.
 - Page coordinates: origin at the **bottom-left** of the sheet, x right, y up. SVG output flips y at draw time only.
 - IDs: `E001` mesh edge, `P001` seam pair, `I1` island. Zero-padded to at least 3 digits for E/P, none for I. Face and vertex indices are 0-based ints.
-- Python 3.10+, `pathlib` everywhere, UTF-8 everywhere, code and JSON keys in English, user-facing `message` strings in Vietnamese.
+- Python 3.10+, `pathlib` everywhere, UTF-8 everywhere, English everywhere: code, JSON keys, user-facing `message` strings, printed text (legend, page labels, notes), generated assembly guides and documentation. English is the workspace's preferred language.
 - Run as `.venv/bin/python scripts/<script>.py …` from the repo root (`.venv\Scripts\python.exe` on Windows). Scripts must also work from any cwd: resolve the repo root from `__file__`.
 - Tests: `.venv/bin/python -m pytest tests -q`.
 - Env var `UNFOLD_PROJECTS_DIR` overrides `<repo>/projects` (used by tests).

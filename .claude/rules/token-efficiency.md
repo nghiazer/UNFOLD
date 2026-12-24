@@ -1,18 +1,18 @@
-# Tiết kiệm token
+# Token efficiency
 
-- Đọc JSON tóm tắt ở stdout của script trước. Chỉ đọc thêm file JSON khi tóm tắt chưa đủ.
-- Mở PNG (`work/unfold_preview.png`, `work/page_NN.png`, `work/preview_3d.png`) chỉ khi QA hoặc người dùng yêu cầu.
-- Không bao giờ in nguyên danh sách đỉnh, mặt, tam giác (`normalized.obj`, `islands[].triangles`, `outline`). Chỉ truy vấn đúng ID cần.
-- Tra cứu bằng `project.py show` (chỉ đọc, bản ghi gọn, không toạ độ), không tự mở hay phân tích `work/*.json`:
+- Read the script's stdout JSON summary first. Read more JSON files only when the summary is not enough.
+- Open PNGs (`work/unfold_preview.png`, `work/page_NN.png`, `work/preview_3d.png`) only for QA or when the user asks.
+- Never print whole lists of vertices, faces or triangles (`normalized.obj`, `islands[].triangles`, `outline`). Query only the IDs you need.
+- Look things up with `project.py show` (read-only, compact records, no coordinates); do not open or analyse `work/*.json` yourself:
 
 ```
-.venv/bin/python scripts/project.py show <ten> E012          # một cạnh
-.venv/bin/python scripts/project.py show <ten> P003 I2       # nhiều ID một lần
-.venv/bin/python scripts/project.py show <ten> pairs         # mọi cặp mép
-.venv/bin/python scripts/project.py show <ten> islands       # mảnh, láng giềng kèm ID cặp, vị trí trên trang
-.venv/bin/python scripts/project.py show <ten> folds         # chỉ các đường gập nhìn thấy
+.venv/bin/python scripts/project.py show <name> E012          # one edge
+.venv/bin/python scripts/project.py show <name> P003 I2       # several IDs at once
+.venv/bin/python scripts/project.py show <name> pairs         # all seam pairs
+.venv/bin/python scripts/project.py show <name> islands       # pieces, neighbours with pair IDs, page positions
+.venv/bin/python scripts/project.py show <name> folds         # visible fold lines only
 ```
 
-  Windows: `.venv/Scripts/python.exe scripts/project.py show ...`. ID không có thì `ID_NOT_FOUND`. Danh sách cắt ở 200 mục (có `total`); thêm `--all` để lấy hết, hoặc `--offset N --limit N` để xem từng phần.
-- Cảnh báo: stdout chỉ có tối đa 20; danh sách đầy đủ nằm trong trường `warnings` của file JSON tương ứng.
-- Muốn tình trạng tổng quát: `project.py status <ten>`, không tự đọc nhiều file.
+  Windows: `.venv/Scripts/python.exe scripts/project.py show ...`. Unknown ID gives `ID_NOT_FOUND`. Lists are cut at 200 items (with `total`); add `--all` to get everything, or `--offset N --limit N` to page through.
+- Warnings: stdout carries at most 20; the full list is in the `warnings` field of the matching JSON file.
+- For the overall state use `project.py status <name>`, not many file reads.

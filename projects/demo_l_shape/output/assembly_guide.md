@@ -1,65 +1,65 @@
-# Hướng dẫn lắp ráp: demo_l_shape (khối chữ L)
+# Assembly guide: demo_l_shape (L-shaped block)
 
-## Tổng quan
-- 3 mảnh (I1, I2, I3), 3 trang A4, 13 cặp dán (P001 đến P013), cao 150 mm.
-- Trang 1: I2. Trang 2: I1. Trang 3: I3.
-- Mọi góc gập đều 90,0 độ.
-- Mảnh I2 có cặp P013 nối hai phía của chính nó (75,0 mm). Cặp này phải dán trước.
+## Overview
+- 3 pieces (I1, I2, I3), 3 A4 pages, 13 glue pairs (P001 to P013), height 150 mm.
+- Page 1: I2. Page 2: I1. Page 3: I3.
+- Every fold angle is 90.0 degrees.
+- Piece I2 has pair P013 joining two sides of itself (75.0 mm). Glue this pair first.
 
-## Chuẩn bị
-- In ở 100% (Actual size), tắt "Fit to page". Đo thước 50 mm trên mỗi trang. Nếu sai thì in lại.
-- Giấy 200 gsm (khối cao 150 mm, mặt phẳng rộng). Giấy mỏng hơn sẽ phồng ở các mặt lớn.
-- Rạch nhẹ (không cắt đứt) mọi đường gập trước khi gập, bằng bút cạn mực hoặc mặt sau dao.
-- Cắt theo nét liền và cắt quanh ba cạnh tự do của từng tai dán.
-- Keo: keo sữa hoặc keo dán giấy đặc, bôi mỏng lên tai. Chuẩn bị kẹp nhỏ, nhíp và que dẹt để ép mép.
+## Preparation
+- Print at 100% (Actual size) with "Fit to page" turned off. Measure the 50 mm ruler on every page. If it is off, print again.
+- Use 200 gsm paper (150 mm tall block, wide flat faces). Thinner paper will bulge on the large faces.
+- Lightly score (do not cut through) every fold line before folding, using a dried-out pen or the back of a knife.
+- Cut along the solid lines and cut around the three free edges of each glue flap.
+- Glue: white craft glue or thick paper glue, applied thinly on the flap. Have small clips, tweezers and a flat stick ready to press the edges.
 
-## Gập
-Nhìn từ mặt in. Gập lồi (nét chấm gạch) nhô lên về phía bạn. Gập lõm (nét đứt đều) lõm xuống.
-- Đường gập trong mảnh, nhìn thấy trên bản in: 5 đường, tất cả gập lồi, 90,0 độ, không có gập lõm.
-  - I1: 150,0 mm và 75,0 mm.
-  - I2: 2 đường, mỗi đường 75,0 mm.
-  - I3: 75,0 mm.
-  - Gập đường 150,0 mm của I1 trước, rồi các đường 75,0 mm (cùng góc 90,0 độ).
-- Gập tai dán theo đường gốc của tai.
-  - Tai gập lồi như các đường khác.
-  - Riêng tai của P006 (75,0 mm, tai ở I2) gập lõm, ngược chiều với các tai khác. Đây là cặp duy nhất loại valley, nằm ở góc lõm của chữ L.
-- Gập thử xong thì mở phẳng lại, rồi mới dán.
+## Folding
+Seen from the printed side. A mountain fold (dash-dot line) rises toward you. A valley fold (evenly dashed line) dips away.
+- Fold lines inside the pieces, visible on the printout: 5 lines, all mountain folds, 90.0 degrees, no valley folds.
+  - I1: 150.0 mm and 75.0 mm.
+  - I2: 2 lines, each 75.0 mm.
+  - I3: 75.0 mm.
+  - Fold the 150.0 mm line of I1 first, then the 75.0 mm lines (same 90.0 degree angle).
+- Fold the glue flaps along the flap base line.
+  - Flaps fold as mountain folds like the other lines.
+  - Only the flap of P006 (75.0 mm, flap on I2) folds as a valley fold, opposite to the other flaps. It is the only valley-type pair, located at the inside corner of the L.
+- After a trial fold, open the piece flat again, then glue.
 
-## Thứ tự dán
-Đủ 13 cặp, mỗi cặp một lần. Mỗi bước: bôi keo lên tai, ép vào mép đối diện, giữ vài giây.
+## Gluing order
+All 13 pairs, once each. For each step: apply glue to the flap, press it onto the opposite edge, hold for a few seconds.
 
-Giai đoạn A: dán các cặp trong cùng một mảnh.
-1. P013 (75,0 mm): cả hai phía đều thuộc I2, tai ở I2. Dán xong I2 thành khối.
+Phase A: glue the pairs within a single piece.
+1. P013 (75.0 mm): both sides belong to I2, flap on I2. After gluing, I2 becomes a solid block.
 
-Giai đoạn B: ghép I1 với I2 (6 cặp chung). Hai mảnh lớn tạo thân chữ L.
-2. P010 (150,0 mm): I2 với I1, tai ở I2. Dán cạnh dài này trước để định vị thân.
-3. P005 (75,0 mm): I1 với I2, tai ở I2.
-4. P007 (75,0 mm): I1 với I2, tai ở I1.
-5. P006 (75,0 mm): I1 với I2, tai ở I2, gập lõm ở góc lõm của chữ L. Gập tai ngược chiều các tai khác rồi mới ép.
-6. P008 (75,0 mm): I2 với I1, tai ở I2.
-7. P012 (75,0 mm): I2 với I1, tai ở I1.
+Phase B: join I1 with I2 (6 shared pairs). The two large pieces form the body of the L.
+2. P010 (150.0 mm): I2 with I1, flap on I2. Glue this long edge first to position the body.
+3. P005 (75.0 mm): I1 with I2, flap on I2.
+4. P007 (75.0 mm): I1 with I2, flap on I1.
+5. P006 (75.0 mm): I1 with I2, flap on I2, valley fold at the inside corner of the L. Fold the flap the opposite way from the other flaps before pressing.
+6. P008 (75.0 mm): I2 with I1, flap on I2.
+7. P012 (75.0 mm): I2 with I1, flap on I1.
 
-Giai đoạn C: gắn I3 vào I1 (4 cặp chung).
-8. P001 (150,0 mm): I1 với I3, tai ở I1.
-9. P002 (75,0 mm): I3 với I1, tai ở I3.
-10. P003 (75,0 mm): I1 với I3, tai ở I1.
-11. P004 (75,0 mm): I3 với I1, tai ở I3.
+Phase C: attach I3 to I1 (4 shared pairs).
+8. P001 (150.0 mm): I1 with I3, flap on I1.
+9. P002 (75.0 mm): I3 with I1, flap on I3.
+10. P003 (75.0 mm): I1 with I3, flap on I1.
+11. P004 (75.0 mm): I3 with I1, flap on I3.
 
-Giai đoạn D: khép I3 với I2 (2 cặp chung).
-12. P011 (75,0 mm): I2 với I3, tai ở I2.
-13. P009 (150,0 mm): I2 với I3, tai ở I2. Đây là mép cuối.
+Phase D: close I3 with I2 (2 shared pairs).
+12. P011 (75.0 mm): I2 with I3, flap on I2.
+13. P009 (150.0 mm): I2 with I3, flap on I2. This is the last seam.
 
-## Mép dán cuối
-- Cặp P009: I2 với I3, dài 150,0 mm, tai ở I2.
-- Lý do chọn: đây là cặp dài, thẳng, và là cạnh ngoài của khối. Các cặp còn lại đã dán trước đó, nên chỉ còn một mép hở để đưa tay vào.
-- Khối chữ L kín, nên sau cặp này sẽ không còn khoang để thò tay vào. Cách ép mép cuối:
-  1. Bôi keo lên tai P009 qua mép hở.
-  2. Từ phía ngoài, ép mặt I3 vào tai bằng que dẹt hoặc nhíp trượt dọc 150,0 mm.
-  3. Dùng ngón tay giữ từ phía ngoài, kẹp kẹp nhỏ dọc mép, giữ đến khi keo se.
-- Để dễ thao tác, hãy dán P011 (75,0 mm) trước, rồi P009 sau cùng.
+## Last glue seam
+- Pair P009: I2 with I3, 150.0 mm long, flap on I2.
+- Why it was chosen: it is a long, straight pair on the outer edge of the block. All the other pairs are glued before it, so only one open edge is left to reach through.
+- The L block is closed, so after this pair there is no cavity left to put a hand into. How to press the last seam:
+  1. Apply glue to the P009 flap through the open edge.
+  2. From the outside, press the I3 face onto the flap with a flat stick or tweezers, sliding along the 150.0 mm.
+  3. Hold with your fingers from the outside, put small clips along the edge, and hold until the glue tacks.
+- To make this easier, glue P011 (75.0 mm) first, then P009 last.
 
-## Mẹo
-- Dán thử khô (chưa keo) từng cặp để chắc chắn khớp ID P… ở hai mép trước khi bôi keo.
-- Bôi keo mỏng và dùng ít. Keo nhiều làm giấy cong, mép không thẳng.
-- Dán các cặp 150,0 mm (P010, P001, P009) chậm. Dùng thước hoặc cạnh bàn làm chuẩn thẳng.
-- Nếu một tai không chạm tới, đừng ép mạnh. Nới các cặp đã dán còn ướt keo rồi dán lại.
+## Tips
+- Dry fit (no glue) each pair to make sure the P… IDs match on both edges before applying glue.
+- Use glue thinly and sparingly. Too much glue warps the paper and the edge will not be straight.
+- Glue the 150.0 mm pairs (P010, P001, P009) slowly. Use a ruler or the table edge as a straight guide.
+- If a flap does not reach, do not force it. Loosen the pairs already glued while the glue is still wet, then glue again.

@@ -1,260 +1,261 @@
-# Hướng dẫn lắp ráp: lantern
+# Assembly guide: lantern
 
-## Tổng quan
+## Overview
 
-- Số mảnh: 3 (`I1`, `I2`, `I3`); số trang: 3 (A4); số cặp mép dán: 193; chiều cao mô hình: 150.0 mm.
-- Trang 1: `I3`; trang 2: `I1`; trang 3: `I2`. Lưới kín (đèn lồng), cắt theo ranh giới UV/vật liệu.
-- Cặp theo mảnh: `I1`-`I1` 41, `I3`-`I3` 34, `I2`-`I2` 13 (mép trong cùng một mảnh); `I1`-`I3` 67, `I1`-`I2` 20, `I2`-`I3` 18 (giữa hai mảnh).
-- Có 3 tai dán tự ẩn (FLAP_AUTO_HIDDEN, cạnh quá ngắn): `P003` (4.6 mm), `P008` (4.5 mm), `P179` (3.7 mm). Cả ba đều nằm trong `I3`.
-- Cặp ngắn dưới 5.0 mm: 73 cặp (tai dán cao tối đa 2.9 mm, dạng TINY_FLAP); cần nhíp và keo ít.
+- Number of pieces: 3 (`I1`, `I2`, `I3`); number of pages: 3 (A4); number of glue seam pairs: 193; model height: 150.0 mm.
+- Page 1: `I3`; page 2: `I1`; page 3: `I2`. A closed mesh (a lantern), cut along UV/material boundaries.
+- Pairs by piece: `I1`-`I1` 41, `I3`-`I3` 34, `I2`-`I2` 13 (edges within the same piece); `I1`-`I3` 67, `I1`-`I2` 20, `I2`-`I3` 18 (between two pieces).
+- There are 3 auto-hidden glue flaps (FLAP_AUTO_HIDDEN, edge too short): `P003` (4.6 mm), `P008` (4.5 mm), `P179` (3.7 mm). All three are in `I3`.
+- Short pairs under 5.0 mm: 73 pairs (glue flaps at most 2.9 mm high, TINY_FLAP type); you need tweezers and little glue.
 
-## Chuẩn bị
+## Preparation
 
-- In ở **100%** (Actual size), tắt Fit to page / Scale to fit. Đo thước 50 mm trên mỗi trang; lệch nghĩa là máy in đã co/giãn, in lại.
-- Giấy gợi ý: 180 gsm (khoảng 160-200 gsm cho mô hình cao 150.0 mm); không dùng giấy dày hơn vì có nhiều cạnh gập ngắn.
-- Rạch đường gập nhẹ bằng bút bi hết mực hoặc đầu dao, có thước kim loại, trước khi cắt rời. Cắt theo nét liền đen 0.35 mm; tai dán cắt theo ba cạnh tự do nét mảnh nhạt.
-- Keo: PVA đặc hoặc keo dán giấy gel, chấm bằng tăm lên tai dán; dùng nhíp để ép các tai ngắn. Tai dán rất nhỏ thì bôi keo ít để không trào ra mặt in.
-- Dụng cụ: dao rọc giấy, thước kim loại, nhíp, tăm, kẹp giấy nhỏ để giữ mép khi keo chưa khô.
+- Print at **100%** (Actual size) with Fit to page / Scale to fit turned off. Measure the 50 mm ruler on every page; any deviation means the printer scaled the output, so print again.
+- Suggested paper: 180 gsm (about 160-200 gsm for a model 150.0 mm tall); do not use thicker paper because there are many short fold edges.
+- Lightly score the fold lines with a dried-out ballpoint pen or the tip of a knife, using a metal ruler, before cutting out. Cut along the 0.35 mm solid black lines; cut the glue flaps along the three free edges (thin light lines).
+- Glue: thick PVA or gel paper glue, dabbed with a toothpick onto the glue flap; use tweezers to press the short flaps. For very small glue flaps use little glue so it does not ooze onto the printed face.
+- Tools: craft knife, metal ruler, tweezers, toothpicks, small paper clips to hold edges while the glue is not yet dry.
 
-## Gập
+## Folding
 
-Gập toàn bộ đường gập trong từng mảnh **trước khi dán**. Tổng 220 đường gập nhìn thấy: 28 gập lõm (nét đứt đều) và 192 gập lồi (nét chấm gạch). Nhìn từ mặt in: gập lồi nhô lên về phía người nhìn, gập lõm lõm xuống. Gập các đường lõm (góc lớn) trước, rồi mới gập lồi, trong mỗi nhóm đi từ góc lớn đến góc nhỏ.
+Fold all the fold lines within each piece **before gluing**. A total of 220 visible fold lines: 28 valley folds (evenly dashed line) and 192 mountain folds (dash-dot line). Seen from the printed side: a mountain fold rises toward the viewer, a valley fold dips away. Fold the valley lines (large angles) first, then the mountain folds, and within each group go from large angles to small angles.
 
-| Mảnh | Trang | Gập lõm (số, góc lớn nhất đến nhỏ nhất) | Gập lồi (số, góc lớn nhất đến nhỏ nhất) |
+| Piece | Page | Valley folds (count, largest to smallest angle) | Mountain folds (count, largest to smallest angle) |
 |---|---|---|---|
-| `I1` | 2 | 13: 69.5 đến 3.2 độ | 81: 39.5 đến 3.2 độ |
-| `I2` | 3 | 3: 69.4 đến 5.3 độ | 33: 36.9 đến 5.1 độ |
-| `I3` | 1 | 12: 69.4 đến 3.2 độ | 78: 41.8 đến 3.2 độ |
+| `I1` | 2 | 13: 69.5 to 3.2 degrees | 81: 39.5 to 3.2 degrees |
+| `I2` | 3 | 3: 69.4 to 5.3 degrees | 33: 36.9 to 5.1 degrees |
+| `I3` | 1 | 12: 69.4 to 3.2 degrees | 78: 41.8 to 3.2 degrees |
 
-Đường gập có góc dưới ngưỡng 3.0 độ không được vẽ; các cặp `P088`, `P116`, `P118`, `P145`, `P155` có góc phẳng (dưới ngưỡng): chỉ dán, không gập.
+Fold lines with an angle under the 3.0 degree threshold are not drawn; the pairs `P088`, `P116`, `P118`, `P145`, `P155` have a flat angle (under the threshold): just glue them, do not fold.
 
-Thứ tự gập mỗi mảnh: (1) gập lõm, góc lớn trước (khoảng 65-69 độ); (2) gập lồi, từ góc lớn đến nhỏ; (3) các nếp rất nhỏ (dưới 10 độ) chỉ ấn nhẹ, không gập sắc.
+Fold order for each piece: (1) valley folds, large angles first (about 65-69 degrees); (2) mountain folds, from large to small angles; (3) the very small creases (under 10 degrees) only need a light press, not a sharp fold.
 
-## Thứ tự dán
+## Gluing order
 
-Nguyên tắc: dựng mảnh lớn nhất `I1` (22036.7 mm2) trước, rồi `I3` (kề `I1` qua 67 cặp), sau cùng `I2` (kề `I1` qua 20 cặp, kề `I3` qua 18 cặp). Trong mỗi giai đoạn đi theo ID tăng dần; cặp nào có vị trí kề nhau trên bản in thì dán liền nhau. Mỗi dòng ghi: cặp, hai mảnh, mảnh chứa tai dán, độ dài, kiểu gập. Với cặp trong cùng một mảnh, hai mép nằm trên cùng một tờ.
+Principle: build the largest piece `I1` (22036.7 mm2) first, then `I3` (adjacent to `I1` through 67 pairs), and last `I2` (adjacent to `I1` through 20 pairs, adjacent to `I3` through 18 pairs). In each phase go by increasing ID; pairs that lie next to each other on the printout are glued one after the other. Each line gives: pair, the two pieces, the piece holding the glue flap, length, fold type. For a pair within a single piece, both edges are on the same sheet.
 
-### Giai đoạn A. Dựng I1 (trang 2, mảnh lớn nhất) (41 cặp)
+### Phase A. Build I1 (page 2, the largest piece) (41 pairs)
 
-1. `P015`: I1 khép với chính I1, tai ở I1, 4.8 mm, gập lõm
-2. `P016`: I1 khép với chính I1, tai ở I1, 5.7 mm, gập lồi
-3. `P021`: I1 khép với chính I1, tai ở I1, 12.5 mm, gập lõm
-4. `P022`: I1 khép với chính I1, tai ở I1, 5.7 mm, gập lồi
-5. `P032`: I1 khép với chính I1, tai ở I1, 4.6 mm, gập lõm
-6. `P033`: I1 khép với chính I1, tai ở I1, 5.7 mm, gập lồi
-7. `P061`: I1 khép với chính I1, tai ở I1, 70.0 mm, gập lồi
-8. `P062`: I1 khép với chính I1, tai ở I1, 4.8 mm, gập lồi
-9. `P063`: I1 khép với chính I1, tai ở I1, 28.4 mm, gập lồi
-10. `P064`: I1 khép với chính I1, tai ở I1, 28.4 mm, gập lồi
-11. `P066`: I1 khép với chính I1, tai ở I1, 28.4 mm, gập lồi
-12. `P067`: I1 khép với chính I1, tai ở I1, 4.8 mm, gập lồi
-13. `P068`: I1 khép với chính I1, tai ở I1, 5.7 mm, gập lồi
-14. `P069`: I1 khép với chính I1, tai ở I1, 5.7 mm, gập lồi
-15. `P077`: I1 khép với chính I1, tai ở I1, 5.7 mm, gập lồi
-16. `P095`: I1 khép với chính I1, tai ở I1, 28.4 mm, gập lồi
-17. `P096`: I1 khép với chính I1, tai ở I1, 28.4 mm, gập lồi
-18. `P097`: I1 khép với chính I1, tai ở I1, 16.6 mm, gập lồi
-19. `P098`: I1 khép với chính I1, tai ở I1, 28.4 mm, gập lồi
-20. `P099`: I1 khép với chính I1, tai ở I1, 25.4 mm, gập lồi
-21. `P100`: I1 khép với chính I1, tai ở I1, 16.4 mm, gập lồi
-22. `P101`: I1 khép với chính I1, tai ở I1, 28.4 mm, gập lồi
-23. `P102`: I1 khép với chính I1, tai ở I1, 4.6 mm, gập lồi
-24. `P103`: I1 khép với chính I1, tai ở I1, 5.7 mm, gập lồi
-25. `P104`: I1 khép với chính I1, tai ở I1, 28.7 mm, gập lồi
-26. `P105`: I1 khép với chính I1, tai ở I1, 25.4 mm, gập lồi
-27. `P106`: I1 khép với chính I1, tai ở I1, 28.7 mm, gập lồi
-28. `P107`: I1 khép với chính I1, tai ở I1, 5.1 mm, gập lồi
-29. `P108`: I1 khép với chính I1, tai ở I1, 5.7 mm, gập lồi
-30. `P113`: I1 khép với chính I1, tai ở I1, 25.4 mm, gập lồi
-31. `P114`: I1 khép với chính I1, tai ở I1, 28.8 mm, gập lồi
-32. `P117`: I1 khép với chính I1, tai ở I1, 28.4 mm, gập lồi
-33. `P119`: I1 khép với chính I1, tai ở I1, 12.2 mm, gập lồi
-34. `P120`: I1 khép với chính I1, tai ở I1, 12.2 mm, gập lồi
-35. `P121`: I1 khép với chính I1, tai ở I1, 2.4 mm, gập lồi
-36. `P124`: I1 khép với chính I1, tai ở I1, 2.7 mm, gập lồi
-37. `P160`: I1 khép với chính I1, tai ở I1, 12.7 mm, gập lõm
-38. `P161`: I1 khép với chính I1, tai ở I1, 12.4 mm, gập lồi
-39. `P163`: I1 khép với chính I1, tai ở I1, 12.5 mm, gập lồi
-40. `P165`: I1 khép với chính I1, tai ở I1, 12.2 mm, gập lồi
-41. `P187`: I1 khép với chính I1, tai ở I1, 3.7 mm, gập lồi
+1. `P015`: I1 closed with I1 itself, flap on I1, 4.8 mm, valley fold
+2. `P016`: I1 closed with I1 itself, flap on I1, 5.7 mm, mountain fold
+3. `P021`: I1 closed with I1 itself, flap on I1, 12.5 mm, valley fold
+4. `P022`: I1 closed with I1 itself, flap on I1, 5.7 mm, mountain fold
+5. `P032`: I1 closed with I1 itself, flap on I1, 4.6 mm, valley fold
+6. `P033`: I1 closed with I1 itself, flap on I1, 5.7 mm, mountain fold
+7. `P061`: I1 closed with I1 itself, flap on I1, 70.0 mm, mountain fold
+8. `P062`: I1 closed with I1 itself, flap on I1, 4.8 mm, mountain fold
+9. `P063`: I1 closed with I1 itself, flap on I1, 28.4 mm, mountain fold
+10. `P064`: I1 closed with I1 itself, flap on I1, 28.4 mm, mountain fold
+11. `P066`: I1 closed with I1 itself, flap on I1, 28.4 mm, mountain fold
+12. `P067`: I1 closed with I1 itself, flap on I1, 4.8 mm, mountain fold
+13. `P068`: I1 closed with I1 itself, flap on I1, 5.7 mm, mountain fold
+14. `P069`: I1 closed with I1 itself, flap on I1, 5.7 mm, mountain fold
+15. `P077`: I1 closed with I1 itself, flap on I1, 5.7 mm, mountain fold
+16. `P095`: I1 closed with I1 itself, flap on I1, 28.4 mm, mountain fold
+17. `P096`: I1 closed with I1 itself, flap on I1, 28.4 mm, mountain fold
+18. `P097`: I1 closed with I1 itself, flap on I1, 16.6 mm, mountain fold
+19. `P098`: I1 closed with I1 itself, flap on I1, 28.4 mm, mountain fold
+20. `P099`: I1 closed with I1 itself, flap on I1, 25.4 mm, mountain fold
+21. `P100`: I1 closed with I1 itself, flap on I1, 16.4 mm, mountain fold
+22. `P101`: I1 closed with I1 itself, flap on I1, 28.4 mm, mountain fold
+23. `P102`: I1 closed with I1 itself, flap on I1, 4.6 mm, mountain fold
+24. `P103`: I1 closed with I1 itself, flap on I1, 5.7 mm, mountain fold
+25. `P104`: I1 closed with I1 itself, flap on I1, 28.7 mm, mountain fold
+26. `P105`: I1 closed with I1 itself, flap on I1, 25.4 mm, mountain fold
+27. `P106`: I1 closed with I1 itself, flap on I1, 28.7 mm, mountain fold
+28. `P107`: I1 closed with I1 itself, flap on I1, 5.1 mm, mountain fold
+29. `P108`: I1 closed with I1 itself, flap on I1, 5.7 mm, mountain fold
+30. `P113`: I1 closed with I1 itself, flap on I1, 25.4 mm, mountain fold
+31. `P114`: I1 closed with I1 itself, flap on I1, 28.8 mm, mountain fold
+32. `P117`: I1 closed with I1 itself, flap on I1, 28.4 mm, mountain fold
+33. `P119`: I1 closed with I1 itself, flap on I1, 12.2 mm, mountain fold
+34. `P120`: I1 closed with I1 itself, flap on I1, 12.2 mm, mountain fold
+35. `P121`: I1 closed with I1 itself, flap on I1, 2.4 mm, mountain fold
+36. `P124`: I1 closed with I1 itself, flap on I1, 2.7 mm, mountain fold
+37. `P160`: I1 closed with I1 itself, flap on I1, 12.7 mm, valley fold
+38. `P161`: I1 closed with I1 itself, flap on I1, 12.4 mm, mountain fold
+39. `P163`: I1 closed with I1 itself, flap on I1, 12.5 mm, mountain fold
+40. `P165`: I1 closed with I1 itself, flap on I1, 12.2 mm, mountain fold
+41. `P187`: I1 closed with I1 itself, flap on I1, 3.7 mm, mountain fold
 
-### Giai đoạn B. Dựng I3 (trang 1) (34 cặp)
+### Phase B. Build I3 (page 1) (34 pairs)
 
-42. `P003`: I3 khép với chính I3, **không có tai dán, dán mép chạm mép**, 4.6 mm, gập lồi
-43. `P005`: I3 khép với chính I3, tai ở I3, 2.4 mm, gập lồi
-44. `P006`: I3 khép với chính I3, tai ở I3, 12.7 mm, gập lồi
-45. `P007`: I3 khép với chính I3, tai ở I3, 4.5 mm, gập lồi
-46. `P008`: I3 khép với chính I3, **không có tai dán, dán mép chạm mép**, 4.5 mm, gập lồi
-47. `P009`: I3 khép với chính I3, tai ở I3, 2.4 mm, gập lồi
-48. `P012`: I3 khép với chính I3, tai ở I3, 12.0 mm, gập lồi
-49. `P017`: I3 khép với chính I3, tai ở I3, 4.5 mm, gập lồi
-50. `P018`: I3 khép với chính I3, tai ở I3, 2.7 mm, gập lồi
-51. `P020`: I3 khép với chính I3, tai ở I3, 4.5 mm, gập lồi
-52. `P024`: I3 khép với chính I3, tai ở I3, 12.0 mm, gập lồi
-53. `P027`: I3 khép với chính I3, tai ở I3, 12.0 mm, gập lồi
-54. `P028`: I3 khép với chính I3, tai ở I3, 2.4 mm, gập lồi
-55. `P029`: I3 khép với chính I3, tai ở I3, 4.6 mm, gập lồi
-56. `P035`: I3 khép với chính I3, tai ở I3, 2.6 mm, gập lồi
-57. `P036`: I3 khép với chính I3, tai ở I3, 5.0 mm, gập lõm
-58. `P089`: I3 khép với chính I3, tai ở I3, 4.5 mm, gập lồi
-59. `P091`: I3 khép với chính I3, tai ở I3, 12.0 mm, gập lồi
-60. `P092`: I3 khép với chính I3, tai ở I3, 2.4 mm, gập lồi
-61. `P093`: I3 khép với chính I3, tai ở I3, 12.7 mm, gập lồi
-62. `P166`: I3 khép với chính I3, tai ở I3, 3.7 mm, gập lồi
-63. `P167`: I3 khép với chính I3, tai ở I3, 3.7 mm, gập lồi
-64. `P168`: I3 khép với chính I3, tai ở I3, 11.1 mm, gập lồi
-65. `P169`: I3 khép với chính I3, tai ở I3, 11.1 mm, gập lồi
-66. `P170`: I3 khép với chính I3, tai ở I3, 11.1 mm, gập lồi
-67. `P171`: I3 khép với chính I3, tai ở I3, 11.1 mm, gập lồi
-68. `P172`: I3 khép với chính I3, tai ở I3, 3.7 mm, gập lồi
-69. `P173`: I3 khép với chính I3, tai ở I3, 3.7 mm, gập lồi
-70. `P174`: I3 khép với chính I3, tai ở I3, 3.7 mm, gập lồi
-71. `P175`: I3 khép với chính I3, tai ở I3, 11.1 mm, gập lồi
-72. `P176`: I3 khép với chính I3, tai ở I3, 11.1 mm, gập lồi
-73. `P177`: I3 khép với chính I3, tai ở I3, 11.1 mm, gập lồi
-74. `P178`: I3 khép với chính I3, tai ở I3, 11.1 mm, gập lồi
-75. `P179`: I3 khép với chính I3, **không có tai dán, dán mép chạm mép**, 3.7 mm, gập lồi
+42. `P003`: I3 closed with I3 itself, **no glue flap, glue edge to edge**, 4.6 mm, mountain fold
+43. `P005`: I3 closed with I3 itself, flap on I3, 2.4 mm, mountain fold
+44. `P006`: I3 closed with I3 itself, flap on I3, 12.7 mm, mountain fold
+45. `P007`: I3 closed with I3 itself, flap on I3, 4.5 mm, mountain fold
+46. `P008`: I3 closed with I3 itself, **no glue flap, glue edge to edge**, 4.5 mm, mountain fold
+47. `P009`: I3 closed with I3 itself, flap on I3, 2.4 mm, mountain fold
+48. `P012`: I3 closed with I3 itself, flap on I3, 12.0 mm, mountain fold
+49. `P017`: I3 closed with I3 itself, flap on I3, 4.5 mm, mountain fold
+50. `P018`: I3 closed with I3 itself, flap on I3, 2.7 mm, mountain fold
+51. `P020`: I3 closed with I3 itself, flap on I3, 4.5 mm, mountain fold
+52. `P024`: I3 closed with I3 itself, flap on I3, 12.0 mm, mountain fold
+53. `P027`: I3 closed with I3 itself, flap on I3, 12.0 mm, mountain fold
+54. `P028`: I3 closed with I3 itself, flap on I3, 2.4 mm, mountain fold
+55. `P029`: I3 closed with I3 itself, flap on I3, 4.6 mm, mountain fold
+56. `P035`: I3 closed with I3 itself, flap on I3, 2.6 mm, mountain fold
+57. `P036`: I3 closed with I3 itself, flap on I3, 5.0 mm, valley fold
+58. `P089`: I3 closed with I3 itself, flap on I3, 4.5 mm, mountain fold
+59. `P091`: I3 closed with I3 itself, flap on I3, 12.0 mm, mountain fold
+60. `P092`: I3 closed with I3 itself, flap on I3, 2.4 mm, mountain fold
+61. `P093`: I3 closed with I3 itself, flap on I3, 12.7 mm, mountain fold
+62. `P166`: I3 closed with I3 itself, flap on I3, 3.7 mm, mountain fold
+63. `P167`: I3 closed with I3 itself, flap on I3, 3.7 mm, mountain fold
+64. `P168`: I3 closed with I3 itself, flap on I3, 11.1 mm, mountain fold
+65. `P169`: I3 closed with I3 itself, flap on I3, 11.1 mm, mountain fold
+66. `P170`: I3 closed with I3 itself, flap on I3, 11.1 mm, mountain fold
+67. `P171`: I3 closed with I3 itself, flap on I3, 11.1 mm, mountain fold
+68. `P172`: I3 closed with I3 itself, flap on I3, 3.7 mm, mountain fold
+69. `P173`: I3 closed with I3 itself, flap on I3, 3.7 mm, mountain fold
+70. `P174`: I3 closed with I3 itself, flap on I3, 3.7 mm, mountain fold
+71. `P175`: I3 closed with I3 itself, flap on I3, 11.1 mm, mountain fold
+72. `P176`: I3 closed with I3 itself, flap on I3, 11.1 mm, mountain fold
+73. `P177`: I3 closed with I3 itself, flap on I3, 11.1 mm, mountain fold
+74. `P178`: I3 closed with I3 itself, flap on I3, 11.1 mm, mountain fold
+75. `P179`: I3 closed with I3 itself, **no glue flap, glue edge to edge**, 3.7 mm, mountain fold
 
-### Giai đoạn C. Ghép I3 vào I1 (66 cặp)
+### Phase C. Join I3 to I1 (66 pairs)
 
-76. `P010`: I3 và I1, tai ở I1, 12.5 mm, gập lõm
-77. `P011`: I3 và I1, tai ở I1, 5.1 mm, gập lồi
-78. `P013`: I3 và I1, tai ở I1, 11.5 mm, gập lồi
-79. `P014`: I1 và I3, tai ở I1, 4.8 mm, gập lồi
-80. `P019`: I1 và I3, tai ở I1, 4.8 mm, gập lồi
-81. `P023`: I1 và I3, tai ở I1, 12.5 mm, gập lồi
-82. `P025`: I1 và I3, tai ở I3, 11.5 mm, gập lồi
-83. `P026`: I3 và I1, tai ở I3, 12.7 mm, gập lõm
-84. `P030`: I3 và I1, tai ở I3, 4.6 mm, gập lõm
-85. `P031`: I3 và I1, tai ở I3, 11.5 mm, gập lồi
-86. `P034`: I1 và I3, tai ở I3, 4.6 mm, gập lồi
-87. `P054`: I3 và I1, tai ở I1, 5.7 mm, gập lồi
-88. `P065`: I1 và I3, tai ở I1, 25.4 mm, gập lồi
-89. `P071`: I1 và I3, tai ở I1, 25.4 mm, gập lồi
-90. `P072`: I1 và I3, tai ở I1, 5.1 mm, gập lồi
-91. `P078`: I3 và I1, tai ở I3, 2.4 mm, gập lồi
-92. `P079`: I1 và I3, tai ở I1, 12.0 mm, gập lồi
-93. `P080`: I1 và I3, tai ở I3, 11.5 mm, gập lồi
-94. `P081`: I3 và I1, tai ở I3, 12.5 mm, gập lồi
-95. `P082`: I3 và I1, tai ở I3, 12.5 mm, gập lõm
-96. `P083`: I1 và I3, tai ở I1, 12.0 mm, gập lồi
-97. `P084`: I3 và I1, tai ở I3, 4.8 mm, gập lồi
-98. `P085`: I3 và I1, tai ở I1, 4.8 mm, gập lõm
-99. `P086`: I1 và I3, tai ở I1, 4.5 mm, gập lồi
-100. `P087`: I3 và I1, tai ở I1, 4.8 mm, gập lồi
-101. `P088`: I1 và I3, tai ở I1, 5.1 mm, gập phẳng
-102. `P115`: I1 và I3, tai ở I3, 16.6 mm, gập lồi
-103. `P116`: I1 và I3, tai ở I3, 14.2 mm, gập phẳng
-104. `P118`: I3 và I1, tai ở I3, 16.5 mm, gập phẳng
-105. `P122`: I1 và I3, tai ở I3, 4.5 mm, gập lồi
-106. `P123`: I3 và I1, tai ở I3, 2.8 mm, gập lồi
-107. `P125`: I1 và I3, tai ở I1, 12.2 mm, gập lồi
-108. `P126`: I1 và I3, tai ở I1, 2.4 mm, gập lồi
-109. `P127`: I1 và I3, tai ở I3, 2.8 mm, gập lồi
-110. `P140`: I3 và I1, tai ở I1, 2.4 mm, gập lồi
-111. `P144`: I1 và I3, tai ở I1, 4.5 mm, gập lồi
-112. `P145`: I1 và I3, tai ở I1, 5.1 mm, gập phẳng
-113. `P146`: I1 và I3, tai ở I3, 12.2 mm, gập lồi
-114. `P147`: I3 và I1, tai ở I1, 12.4 mm, gập lồi
-115. `P148`: I1 và I3, tai ở I1, 12.0 mm, gập lồi
-116. `P149`: I3 và I1, tai ở I1, 12.2 mm, gập lồi
-117. `P150`: I1 và I3, tai ở I1, 12.7 mm, gập lõm
-118. `P151`: I1 và I3, tai ở I3, 12.2 mm, gập lồi
-119. `P152`: I3 và I1, tai ở I3, 4.6 mm, gập lõm
-120. `P153`: I3 và I1, tai ở I3, 4.6 mm, gập lõm
-121. `P154`: I3 và I1, tai ở I1, 2.7 mm, gập lồi
-122. `P155`: I1 và I3, tai ở I1, 12.0 mm, gập phẳng
-123. `P156`: I3 và I1, tai ở I1, 2.4 mm, gập lồi
-124. `P157`: I3 và I1, tai ở I1, 4.6 mm, gập lồi
-125. `P158`: I1 và I3, tai ở I1, 4.5 mm, gập lồi
-126. `P159`: I3 và I1, tai ở I3, 12.2 mm, gập lồi
-127. `P162`: I1 và I3, tai ở I1, 12.0 mm, gập lồi
-128. `P164`: I1 và I3, tai ở I1, 12.0 mm, gập lồi
-129. `P180`: I3 và I1, tai ở I3, 3.7 mm, gập lồi
-130. `P181`: I3 và I1, tai ở I3, 3.7 mm, gập lồi
-131. `P182`: I3 và I1, tai ở I3, 11.1 mm, gập lồi
-132. `P183`: I3 và I1, tai ở I3, 11.1 mm, gập lồi
-133. `P184`: I3 và I1, tai ở I3, 11.1 mm, gập lồi
-134. `P185`: I3 và I1, tai ở I3, 3.7 mm, gập lồi
-135. `P186`: I1 và I3, tai ở I1, 3.7 mm, gập lồi
-136. `P188`: I3 và I1, tai ở I3, 3.7 mm, gập lồi
-137. `P189`: I3 và I1, tai ở I3, 11.1 mm, gập lồi
-138. `P190`: I3 và I1, tai ở I3, 11.1 mm, gập lồi
-139. `P191`: I3 và I1, tai ở I3, 11.1 mm, gập lồi
-140. `P192`: I3 và I1, tai ở I3, 3.7 mm, gập lồi
-141. `P193`: I3 và I1, tai ở I3, 3.7 mm, gập lồi
+76. `P010`: I3 and I1, flap on I1, 12.5 mm, valley fold
+77. `P011`: I3 and I1, flap on I1, 5.1 mm, mountain fold
+78. `P013`: I3 and I1, flap on I1, 11.5 mm, mountain fold
+79. `P014`: I1 and I3, flap on I1, 4.8 mm, mountain fold
+80. `P019`: I1 and I3, flap on I1, 4.8 mm, mountain fold
+81. `P023`: I1 and I3, flap on I1, 12.5 mm, mountain fold
+82. `P025`: I1 and I3, flap on I3, 11.5 mm, mountain fold
+83. `P026`: I3 and I1, flap on I3, 12.7 mm, valley fold
+84. `P030`: I3 and I1, flap on I3, 4.6 mm, valley fold
+85. `P031`: I3 and I1, flap on I3, 11.5 mm, mountain fold
+86. `P034`: I1 and I3, flap on I3, 4.6 mm, mountain fold
+87. `P054`: I3 and I1, flap on I1, 5.7 mm, mountain fold
+88. `P065`: I1 and I3, flap on I1, 25.4 mm, mountain fold
+89. `P071`: I1 and I3, flap on I1, 25.4 mm, mountain fold
+90. `P072`: I1 and I3, flap on I1, 5.1 mm, mountain fold
+91. `P078`: I3 and I1, flap on I3, 2.4 mm, mountain fold
+92. `P079`: I1 and I3, flap on I1, 12.0 mm, mountain fold
+93. `P080`: I1 and I3, flap on I3, 11.5 mm, mountain fold
+94. `P081`: I3 and I1, flap on I3, 12.5 mm, mountain fold
+95. `P082`: I3 and I1, flap on I3, 12.5 mm, valley fold
+96. `P083`: I1 and I3, flap on I1, 12.0 mm, mountain fold
+97. `P084`: I3 and I1, flap on I3, 4.8 mm, mountain fold
+98. `P085`: I3 and I1, flap on I1, 4.8 mm, valley fold
+99. `P086`: I1 and I3, flap on I1, 4.5 mm, mountain fold
+100. `P087`: I3 and I1, flap on I1, 4.8 mm, mountain fold
+101. `P088`: I1 and I3, flap on I1, 5.1 mm, flat fold
+102. `P115`: I1 and I3, flap on I3, 16.6 mm, mountain fold
+103. `P116`: I1 and I3, flap on I3, 14.2 mm, flat fold
+104. `P118`: I3 and I1, flap on I3, 16.5 mm, flat fold
+105. `P122`: I1 and I3, flap on I3, 4.5 mm, mountain fold
+106. `P123`: I3 and I1, flap on I3, 2.8 mm, mountain fold
+107. `P125`: I1 and I3, flap on I1, 12.2 mm, mountain fold
+108. `P126`: I1 and I3, flap on I1, 2.4 mm, mountain fold
+109. `P127`: I1 and I3, flap on I3, 2.8 mm, mountain fold
+110. `P140`: I3 and I1, flap on I1, 2.4 mm, mountain fold
+111. `P144`: I1 and I3, flap on I1, 4.5 mm, mountain fold
+112. `P145`: I1 and I3, flap on I1, 5.1 mm, flat fold
+113. `P146`: I1 and I3, flap on I3, 12.2 mm, mountain fold
+114. `P147`: I3 and I1, flap on I1, 12.4 mm, mountain fold
+115. `P148`: I1 and I3, flap on I1, 12.0 mm, mountain fold
+116. `P149`: I3 and I1, flap on I1, 12.2 mm, mountain fold
+117. `P150`: I1 and I3, flap on I1, 12.7 mm, valley fold
+118. `P151`: I1 and I3, flap on I3, 12.2 mm, mountain fold
+119. `P152`: I3 and I1, flap on I3, 4.6 mm, valley fold
+120. `P153`: I3 and I1, flap on I3, 4.6 mm, valley fold
+121. `P154`: I3 and I1, flap on I1, 2.7 mm, mountain fold
+122. `P155`: I1 and I3, flap on I1, 12.0 mm, flat fold
+123. `P156`: I3 and I1, flap on I1, 2.4 mm, mountain fold
+124. `P157`: I3 and I1, flap on I1, 4.6 mm, mountain fold
+125. `P158`: I1 and I3, flap on I1, 4.5 mm, mountain fold
+126. `P159`: I3 and I1, flap on I3, 12.2 mm, mountain fold
+127. `P162`: I1 and I3, flap on I1, 12.0 mm, mountain fold
+128. `P164`: I1 and I3, flap on I1, 12.0 mm, mountain fold
+129. `P180`: I3 and I1, flap on I3, 3.7 mm, mountain fold
+130. `P181`: I3 and I1, flap on I3, 3.7 mm, mountain fold
+131. `P182`: I3 and I1, flap on I3, 11.1 mm, mountain fold
+132. `P183`: I3 and I1, flap on I3, 11.1 mm, mountain fold
+133. `P184`: I3 and I1, flap on I3, 11.1 mm, mountain fold
+134. `P185`: I3 and I1, flap on I3, 3.7 mm, mountain fold
+135. `P186`: I1 and I3, flap on I1, 3.7 mm, mountain fold
+136. `P188`: I3 and I1, flap on I3, 3.7 mm, mountain fold
+137. `P189`: I3 and I1, flap on I3, 11.1 mm, mountain fold
+138. `P190`: I3 and I1, flap on I3, 11.1 mm, mountain fold
+139. `P191`: I3 and I1, flap on I3, 11.1 mm, mountain fold
+140. `P192`: I3 and I1, flap on I3, 3.7 mm, mountain fold
+141. `P193`: I3 and I1, flap on I3, 3.7 mm, mountain fold
 
-### Giai đoạn D. Dựng I2 (trang 3) (13 cặp)
+### Phase D. Build I2 (page 3) (13 pairs)
 
-142. `P037`: I2 khép với chính I2, tai ở I2, 28.4 mm, gập lồi
-143. `P038`: I2 khép với chính I2, tai ở I2, 4.6 mm, gập lồi
-144. `P039`: I2 khép với chính I2, tai ở I2, 16.6 mm, gập lồi
-145. `P040`: I2 khép với chính I2, tai ở I2, 70.0 mm, gập lồi
-146. `P041`: I2 khép với chính I2, tai ở I2, 28.4 mm, gập lồi
-147. `P042`: I2 khép với chính I2, tai ở I2, 16.4 mm, gập lồi
-148. `P043`: I2 khép với chính I2, tai ở I2, 28.4 mm, gập lồi
-149. `P044`: I2 khép với chính I2, tai ở I2, 5.7 mm, gập lồi
-150. `P047`: I2 khép với chính I2, tai ở I2, 70.0 mm, gập lồi
-151. `P048`: I2 khép với chính I2, tai ở I2, 28.7 mm, gập lồi
-152. `P130`: I2 khép với chính I2, tai ở I2, 12.2 mm, gập lồi
-153. `P132`: I2 khép với chính I2, tai ở I2, 4.6 mm, gập lồi
-154. `P135`: I2 khép với chính I2, tai ở I2, 12.7 mm, gập lồi
+142. `P037`: I2 closed with I2 itself, flap on I2, 28.4 mm, mountain fold
+143. `P038`: I2 closed with I2 itself, flap on I2, 4.6 mm, mountain fold
+144. `P039`: I2 closed with I2 itself, flap on I2, 16.6 mm, mountain fold
+145. `P040`: I2 closed with I2 itself, flap on I2, 70.0 mm, mountain fold
+146. `P041`: I2 closed with I2 itself, flap on I2, 28.4 mm, mountain fold
+147. `P042`: I2 closed with I2 itself, flap on I2, 16.4 mm, mountain fold
+148. `P043`: I2 closed with I2 itself, flap on I2, 28.4 mm, mountain fold
+149. `P044`: I2 closed with I2 itself, flap on I2, 5.7 mm, mountain fold
+150. `P047`: I2 closed with I2 itself, flap on I2, 70.0 mm, mountain fold
+151. `P048`: I2 closed with I2 itself, flap on I2, 28.7 mm, mountain fold
+152. `P130`: I2 closed with I2 itself, flap on I2, 12.2 mm, mountain fold
+153. `P132`: I2 closed with I2 itself, flap on I2, 4.6 mm, mountain fold
+154. `P135`: I2 closed with I2 itself, flap on I2, 12.7 mm, mountain fold
 
-### Giai đoạn E. Ghép I2 vào cụm I1+I3 (38 cặp)
+### Phase E. Join I2 to the I1+I3 cluster (38 pairs)
 
-155. `P001`: I3 và I2, tai ở I2, 4.6 mm, gập lõm
-156. `P002`: I2 và I3, tai ở I2, 5.7 mm, gập lồi
-157. `P004`: I3 và I2, tai ở I3, 4.6 mm, gập lõm
-158. `P045`: I2 và I1, tai ở I2, 16.6 mm, gập lồi
-159. `P046`: I2 và I1, tai ở I1, 5.7 mm, gập lồi
-160. `P049`: I2 và I1, tai ở I2, 16.4 mm, gập lồi
-161. `P050`: I2 và I1, tai ở I2, 4.8 mm, gập lồi
-162. `P051`: I2 và I1, tai ở I1, 70.0 mm, gập lồi
-163. `P052`: I2 và I3, tai ở I2, 4.8 mm, gập lồi
-164. `P053`: I2 và I3, tai ở I2, 5.7 mm, gập lồi
-165. `P055`: I2 và I1, tai ở I2, 4.8 mm, gập lồi
-166. `P056`: I2 và I1, tai ở I2, 4.8 mm, gập lồi
-167. `P057`: I1 và I2, tai ở I1, 4.8 mm, gập lồi
-168. `P058`: I2 và I1, tai ở I2, 4.8 mm, gập lồi
-169. `P059`: I1 và I2, tai ở I2, 4.8 mm, gập lồi
-170. `P060`: I2 và I1, tai ở I2, 4.8 mm, gập lồi
-171. `P073`: I3 và I2, tai ở I3, 28.4 mm, gập lồi
-172. `P074`: I3 và I2, tai ở I3, 70.0 mm, gập lồi
-173. `P075`: I3 và I2, tai ở I3, 5.7 mm, gập lồi
-174. `P076`: I3 và I2, tai ở I3, 28.4 mm, gập lồi
-175. `P090`: I3 và I2, tai ở I2, 12.5 mm, gập lõm
-176. `P094`: I3 và I2, tai ở I3, 12.7 mm, gập lõm
-177. `P109`: I2 và I1, tai ở I2, 16.4 mm, gập lồi
-178. `P110`: I2 và I1, tai ở I2, 28.7 mm, gập lồi
-179. `P111`: I2 và I1, tai ở I2, 25.4 mm, gập lồi
-180. `P112`: I2 và I1, tai ở I2, 28.4 mm, gập lồi
-181. `P128`: I3 và I2, tai ở I3, 12.2 mm, gập lồi
-182. `P129`: I3 và I2, tai ở I2, 2.4 mm, gập lồi
-183. `P131`: I2 và I3, tai ở I2, 4.5 mm, gập lồi
-184. `P133`: I2 và I3, tai ở I2, 4.5 mm, gập lồi
-185. `P134`: I2 và I1, tai ở I1, 12.7 mm, gập lõm
-186. `P136`: I2 và I3, tai ở I2, 12.0 mm, gập lồi
-187. `P137`: I2 và I3, tai ở I2, 2.4 mm, gập lồi
-188. `P138`: I2 và I3, tai ở I2, 12.5 mm, gập lồi
-189. `P139`: I2 và I1, tai ở I2, 12.5 mm, gập lõm
-190. `P141`: I2 và I1, tai ở I2, 4.8 mm, gập lồi
-191. `P142`: I2 và I1, tai ở I2, 4.8 mm, gập lõm
-192. `P143`: I2 và I1, tai ở I2, 12.2 mm, gập lồi
+155. `P001`: I3 and I2, flap on I2, 4.6 mm, valley fold
+156. `P002`: I2 and I3, flap on I2, 5.7 mm, mountain fold
+157. `P004`: I3 and I2, flap on I3, 4.6 mm, valley fold
+158. `P045`: I2 and I1, flap on I2, 16.6 mm, mountain fold
+159. `P046`: I2 and I1, flap on I1, 5.7 mm, mountain fold
+160. `P049`: I2 and I1, flap on I2, 16.4 mm, mountain fold
+161. `P050`: I2 and I1, flap on I2, 4.8 mm, mountain fold
+162. `P051`: I2 and I1, flap on I1, 70.0 mm, mountain fold
+163. `P052`: I2 and I3, flap on I2, 4.8 mm, mountain fold
+164. `P053`: I2 and I3, flap on I2, 5.7 mm, mountain fold
+165. `P055`: I2 and I1, flap on I2, 4.8 mm, mountain fold
+166. `P056`: I2 and I1, flap on I2, 4.8 mm, mountain fold
+167. `P057`: I1 and I2, flap on I1, 4.8 mm, mountain fold
+168. `P058`: I2 and I1, flap on I2, 4.8 mm, mountain fold
+169. `P059`: I1 and I2, flap on I2, 4.8 mm, mountain fold
+170. `P060`: I2 and I1, flap on I2, 4.8 mm, mountain fold
+171. `P073`: I3 and I2, flap on I3, 28.4 mm, mountain fold
+172. `P074`: I3 and I2, flap on I3, 70.0 mm, mountain fold
+173. `P075`: I3 and I2, flap on I3, 5.7 mm, mountain fold
+174. `P076`: I3 and I2, flap on I3, 28.4 mm, mountain fold
+175. `P090`: I3 and I2, flap on I2, 12.5 mm, valley fold
+176. `P094`: I3 and I2, flap on I3, 12.7 mm, valley fold
+177. `P109`: I2 and I1, flap on I2, 16.4 mm, mountain fold
+178. `P110`: I2 and I1, flap on I2, 28.7 mm, mountain fold
+179. `P111`: I2 and I1, flap on I2, 25.4 mm, mountain fold
+180. `P112`: I2 and I1, flap on I2, 28.4 mm, mountain fold
+181. `P128`: I3 and I2, flap on I3, 12.2 mm, mountain fold
+182. `P129`: I3 and I2, flap on I2, 2.4 mm, mountain fold
+183. `P131`: I2 and I3, flap on I2, 4.5 mm, mountain fold
+184. `P133`: I2 and I3, flap on I2, 4.5 mm, mountain fold
+185. `P134`: I2 and I1, flap on I1, 12.7 mm, valley fold
+186. `P136`: I2 and I3, flap on I2, 12.0 mm, mountain fold
+187. `P137`: I2 and I3, flap on I2, 2.4 mm, mountain fold
+188. `P138`: I2 and I3, flap on I2, 12.5 mm, mountain fold
+189. `P139`: I2 and I1, flap on I2, 12.5 mm, valley fold
+190. `P141`: I2 and I1, flap on I2, 4.8 mm, mountain fold
+191. `P142`: I2 and I1, flap on I2, 4.8 mm, valley fold
+192. `P143`: I2 and I1, flap on I2, 12.2 mm, mountain fold
 
-### Giai đoạn F. Mép dán cuối
+### Phase F. Last glue seam
 
-193. `P070`: I1 và I3, tai ở I1, 70.0 mm, gập lồi  (xem mục sau)
+193. `P070`: I1 and I3, flap on I1, 70.0 mm, mountain fold  (see the next section)
 
-## Mép dán cuối
 
-Chọn `P070`: `I1` và `I3`, 70.0 mm (cặp dài nhất, ngang với `P051`, `P074`), gập lồi chỉ 10.6 độ nên gần phẳng và thẳng, tai dán cao 5.0 mm nằm ở `I1`. Mô hình kín, nên mép cuối cần nằm ở phía đáy/lưng; lý do chọn `P070`: dài, thẳng, góc nhỏ nên tai ép phẳng dễ, và tai 5.0 mm là loại rộng nhất.
-Lưu ý: dữ liệu `project.py show` không cho biết cặp nào nằm ở đáy. Trước khi dán, kiểm lại trên bản in rằng `P070` ở phía đáy/lưng; nếu không, dùng `P051` (`I1`-`I2`, tai ở `I1`) hoặc `P074` (`I3`-`I2`, tai ở `I3`), cùng 70.0 mm, làm mép cuối và dán `P070` trước.
-Cách dán: quét keo lên tai, luồn nhíp hoặc đưa que tăm vào ép từ ngoài, giữ bằng kẹp 1-2 phút. Chờ các mép khác khô hẳn trước khi dán mép cuối.
+## Last glue seam
 
-## Mẹo
+Choose `P070`: `I1` and `I3`, 70.0 mm (the longest pair, equal to `P051` and `P074`), mountain fold of only 10.6 degrees so nearly flat and straight, with a 5.0 mm high glue flap on `I1`. The model is closed, so the last seam needs to be on the underside/back; reasons for choosing `P070`: it is long, straight, with a small angle so the flap presses flat easily, and the 5.0 mm flap is the widest kind.
+Note: the `project.py show` data does not say which pair is on the underside. Before gluing, check on the printout that `P070` is on the underside/back; if not, use `P051` (`I1`-`I2`, flap on `I1`) or `P074` (`I3`-`I2`, flap on `I3`), both 70.0 mm, as the last seam and glue `P070` earlier.
+How to glue: brush glue onto the flap, slip tweezers or a toothpick in to press from the outside, and hold with a clip for 1-2 minutes. Wait for all the other edges to dry completely before gluing the last seam.
 
-- Cặp tự ẩn tai (`P003`, `P008`, `P179`, đều trong `I3`): không có tai dán, dán mép chạm mép. Dùng băng keo giấy mỏng dán phía sau (mặt trong), hoặc dán một dải giấy mỏng; không có keo trực tiếp giữa hai mép. Có thể xin tai dán bằng `/edit-flap lantern show P003` (tương tự `P008`, `P179`) rồi xuất lại.
-- Các cặp ngắn (dưới 5.0 mm) có tai rất nhỏ: dùng nhíp, keo ít, ép 10-15 giây rồi đi tiếp; dán các cặp ngắn ở nhóm đang dựng cùng lúc để tránh phải đưa nhíp vào khoang kín.
-- Cắt từng tai theo nét mảnh nhạt; không cắt qua đường gập gốc tai. Gập tai trước khi bôi keo.
-- Nhãn `P…` in cạnh mép dán: dán `P…` khớp `P…`, tai ở mảnh nào thì phết keo ở tai đó; kiểm ID hai bên trước khi ép.
-- Dán xong mỗi giai đoạn A-E, để khô trước khi sang giai đoạn tiếp để hình khối không bị xô.
+## Tips
+
+- Pairs with auto-hidden flaps (`P003`, `P008`, `P179`, all in `I3`): there is no glue flap, so glue edge to edge. Use thin paper tape on the back (inside face), or glue a thin strip of paper; no glue directly between the two edges. You can ask for a glue flap with `/edit-flap lantern show P003` (likewise `P008`, `P179`) and then export again.
+- Short pairs (under 5.0 mm) with very small flaps: use tweezers, little glue, press 10-15 seconds and move on; glue the short pairs of the cluster you are building at the same time to avoid having to put tweezers into a closed cavity.
+- Cut each flap along the thin light line; do not cut through the flap's base fold line. Fold the flap before applying glue.
+- The `P…` labels are printed next to the glue edges: glue `P…` to the matching `P…`, apply glue on the flap of whichever piece holds it; check the ID on both sides before pressing.
+- After finishing each phase A-E, let it dry before moving to the next phase so the shape does not buckle.

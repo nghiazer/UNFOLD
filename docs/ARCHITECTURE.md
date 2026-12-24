@@ -1,45 +1,45 @@
-# Kiến trúc UNFOLD
+# UNFOLD architecture
 
-Tài liệu này giải thích workspace được ghép từ những phần nào, dữ liệu đi qua đâu và vì sao lại thiết kế như vậy. Hợp đồng chính xác (cờ, trường JSON, mã lỗi) nằm ở [CONTRACT.md](CONTRACT.md); khi hai tài liệu lệch nhau, CONTRACT.md đúng.
+This document explains what the workspace is made of, where data flows and why it is designed this way. The exact contract (flags, JSON fields, error codes) is in [CONTRACT.md](CONTRACT.md); when the two documents disagree, CONTRACT.md is right.
 
-## 1. Hai tầng
+## 1. Two layers
 
 ```mermaid
 flowchart TB
-    U["Người dùng<br/>(tiếng Việt, lệnh slash)"] --> CC
+    U["User<br/>(English, slash commands)"] --> CC
 
-    subgraph CC["Tầng Claude Code (.claude/)"]
+    subgraph CC["Claude Code layer (.claude/)"]
         direction LR
         CMD["commands/<br/>/new-model … /export-pattern"]
         AG["agents/<br/>mesh-inspector · unfolder-optimizer<br/>print-qa · assembly-guide"]
         SK["skills/<br/>mesh-prep · unfold-engine<br/>pack-export · uv-texture-roadmap"]
-        RU["rules/ + CLAUDE.md<br/>quy tắc cứng"]
+        RU["rules/ + CLAUDE.md<br/>hard rules"]
         HK["hooks/guard_input.py<br/>settings.json"]
     end
 
-    CC -- "gọi .venv/bin/python scripts/…<br/>đọc JSON stdout" --> PY
+    CC -- "calls .venv/bin/python scripts/…<br/>reads JSON stdout" --> PY
 
-    subgraph PY["Tầng Python (scripts/)"]
+    subgraph PY["Python layer (scripts/)"]
         direction LR
         MP[mesh_prep.py] --> UF[unfold.py] --> PK[pack_layout.py] --> RP[render_preview.py] --> EX[export_print.py]
         PR["project.py<br/>new · seam · flap · island<br/>status · qa · show"]
         CM[common.py]
     end
 
-    PY --> FS[("projects/&lt;ten&gt;/<br/>input · state.json · work · output")]
+    PY --> FS[("projects/&lt;name&gt;/<br/>input · state.json · work · output")]
 ```
 
-**Tầng Python** làm toàn bộ hình học và là nơi duy nhất sinh ra con số. Script chạy headless, không cần Claude, kết quả tất định.
+**The Python layer** does all the geometry and is the only place numbers are produced. The scripts run headless, need no Claude, and give deterministic results.
 
-**Tầng Claude Code** hiểu yêu cầu của người dùng, chọn script và tham số, đọc kết quả JSON, giải thích bằng tiếng Việt, và giao việc dài cho agent chuyên trách.
+**The Claude Code layer** understands the user's request, chooses scripts and parameters, reads the JSON results, explains them in English, and hands long jobs to specialist agents.
 
-Ranh giới giữa hai tầng là quy tắc cứng trong `CLAUDE.md`: **Claude không tự tính, ước lượng hay bịa bất cứ toạ độ, độ dài, góc gập hay vị trí tai dán nào.** Một mô hình ngôn ngữ tính nhẩm hình học sẽ sai một cách khó phát hiện; một script có test thì không. Con số Claude nói ra phải truy được về stdout của script hoặc `project.py show`.
+The boundary between the two layers is a hard rule in `CLAUDE.md`: **Claude never computes, estimates or invents any coordinate, length, fold angle or flap position.** A language model doing geometry in its head will be wrong in ways that are hard to spot; a script with tests will not. Any number Claude states must be traceable to a script's stdout or to `project.py show`.
 
-## 2. Luồng dữ liệu
+## 2. Data flow
 
 ```mermaid
 flowchart LR
-    IN["input/model.*<br/>(chỉ đọc)"] --> MP[mesh_prep]
+    IN["input/model.*<br/>(read-only)"] --> MP[mesh_prep]
     MP --> NO["work/normalized.obj<br/>work/mesh_report.json<br/>work/preview_3d.png<br/>work/uv_source.json"]
     NO --> UF[unfold]
     ST["state.json<br/>settings + overrides"] --> UF
@@ -57,133 +57,133 @@ flowchart LR
     AGD --> GUIDE[output/assembly_guide.md]
 ```
 
-Mỗi file trong `work/` mang hash của file nó dựa vào (`mesh_hash`, `unfold_hash`, `layout_hash`). Bước sau phát hiện bước trước đã cũ và từ chối chạy (`MESH_CHANGED`, `LAYOUT_STALE`, `NOT_UNFOLDED`) thay vì xuất ra một bản in lệch. `project.py status` liệt kê các file đã cũ và lệnh cần chạy tiếp.
+Each file in `work/` carries the hash of the file it depends on (`mesh_hash`, `unfold_hash`, `layout_hash`). A later step detects that an earlier one is stale and refuses to run (`MESH_CHANGED`, `LAYOUT_STALE`, `NOT_UNFOLDED`) instead of exporting a mismatched printout. `project.py status` lists the stale files and the command to run next.
 
-## 3. Ý định và sản phẩm
+## 3. Intent and products
 
-| Loại | Nơi lưu | Ai ghi | Sinh lại được? |
+| Kind | Where | Who writes it | Can it be regenerated? |
 |---|---|---|---|
-| File gốc | `input/` | `project.py new`, rồi `chmod a-w` | không, và không ai được sửa |
-| Ý định người dùng | `state.json` | chỉ `project.py`, `unfold.py`, `pack_layout.py` | không, đây là nguồn chân lý |
-| Sản phẩm trung gian | `work/` | các script | có, xoá thoải mái |
-| Bản in | `output/` | `export_print.py`, agent `assembly-guide` | có |
+| Source file | `input/` | `project.py new`, then `chmod a-w` | no, and nobody may edit it |
+| User intent | `state.json` | only `project.py`, `unfold.py`, `pack_layout.py` | no, it is the source of truth |
+| Intermediate products | `work/` | the scripts | yes, delete freely |
+| Printout | `output/` | `export_print.py`, the `assembly-guide` agent | yes |
 
-`state.json` chỉ chứa thiết lập (`settings`) và chỉnh sửa tay (`overrides`: cạnh buộc cắt/nối, tai dán lật/ẩn, mảnh khoá vị trí), cùng `pair_registry` giữ ID cặp ổn định. Mọi thứ khác được tính lại từ lưới và `state.json`.
+`state.json` holds only settings (`settings`) and manual edits (`overrides`: edges forced to cut/join, flaps flipped/hidden, pieces locked in place), plus the `pair_registry` that keeps pair IDs stable. Everything else is recomputed from the mesh and `state.json`.
 
-Một số cam kết đi kèm:
+Some commitments that come with this:
 
-- **Lệnh lỗi không đổi state.** `project.py seam/flap/island` dựng state mới trong bộ nhớ, chạy unfold/pack với nó, chỉ ghi khi thành công. Thất bại thì `state.json` giống hệt từng byte.
-- **Ghi nguyên tử.** Mọi JSON ghi ra file tạm cùng thư mục rồi `os.replace`.
-- **Override neo vào cạnh, không vào ID cặp.** Tai dán khoá theo ID cạnh, nên một mép biến mất rồi xuất hiện lại vẫn giữ lựa chọn cũ. Khoá mảnh neo vào tập mặt và góc của một cạnh mốc, nên sống sót qua thay đổi chiều cao hay khổ giấy.
+- **A failing command does not change state.** `project.py seam/flap/island` builds a new state in memory, runs unfold/pack with it, and writes only on success. On failure `state.json` is identical byte for byte.
+- **Atomic writes.** Every JSON file is written to a temporary file in the same folder and then `os.replace`d.
+- **Overrides anchor to edges, not to pair IDs.** Flap choices are keyed by edge ID, so an edge that disappears and reappears keeps its earlier choice. A piece lock anchors to the set of faces and the angle of a reference edge, so it survives changes of height or paper size.
 
-## 4. Tầng Python
+## 4. The Python layer
 
-### Giao thức chung
+### Common protocol
 
-- Mỗi script in **đúng một** object JSON ra stdout: `ok`, `summary`, `warnings` (tối đa 20, đủ trong file), `files`. Khi lỗi: `ok: false`, `error.code`, `error.message` (tiếng Việt), `error.details`, exit code 1. Log đi stderr.
-- Mỗi script có `main(argv)` cho CLI và một hàm `run(...)` thuần, ném `common.UnfoldError(code, message, details)`. `project.py` gọi `run` của các script khác trực tiếp.
-- Chạy được từ bất kỳ thư mục nào (gốc repo tính từ `__file__`). `UNFOLD_PROJECTS_DIR` đổi thư mục projects (test dùng).
+- Each script prints **exactly one** JSON object to stdout: `ok`, `summary`, `warnings` (at most 20, the full list is in the file), `files`. On failure: `ok: false`, `error.code`, `error.message` (English), `error.details`, exit code 1. Logs go to stderr.
+- Each script has `main(argv)` for the CLI and a pure `run(...)` function that raises `common.UnfoldError(code, message, details)`. `project.py` calls the other scripts' `run` directly.
+- Runs from any folder (the repo root is derived from `__file__`). `UNFOLD_PROJECTS_DIR` changes the projects folder (used by tests).
 
-### `mesh_prep.py`: chuẩn hoá lưới
+### `mesh_prep.py`: mesh normalization
 
-1. Đọc OBJ bằng parser riêng (n-gon lõm cắt bằng ear clipping); STL, glTF/GLB, PLY, OFF qua trimesh. glTF được làm phẳng scene theo transform của node, transform gương được đảo chiều mặt, rồi xoay Y-up sang Z-up.
-2. Hàn đỉnh theo epsilon tương đối với đường chéo hộp bao, bỏ mặt suy biến và trùng lặp, tách T-junction.
-3. Thống nhất chiều mặt trên từng mảng; mỗi vỏ kín quay pháp tuyến ra ngoài (vỏ lồng bên trong vỏ khác giữ làm khoang rỗng); mảng hở được đoán hợp lý nhất.
-4. Tuỳ chọn giảm mặt qua Blender chạy nền, rồi làm sạch lại.
-5. Đánh giá độ phức tạp theo số nhóm mặt đồng phẳng (tam giác liền kề lệch nhau dưới 0,5°).
+1. Reads OBJ with its own parser (concave n-gons are cut by ear clipping); STL, glTF/GLB, PLY and OFF go through trimesh. A glTF scene is flattened using the node transforms, mirroring transforms flip the face winding, and then Y-up is rotated to Z-up.
+2. Welds vertices with an epsilon relative to the bounding box diagonal, drops degenerate and duplicate faces, splits T-junctions.
+3. Makes face winding consistent on each patch; every closed shell gets outward normals (a shell nested inside another is kept as a hollow cavity); open patches get the most plausible guess.
+4. Optional face reduction through Blender running in the background, followed by another cleanup.
+5. Rates complexity by the number of coplanar face groups (adjacent triangles that differ by less than 0.5°).
 
-Lưới ra giữ đơn vị gốc; chỉ khi chọn `--height` ở bước unfold mới có mm.
+The output mesh keeps its source units; only choosing `--height` at the unfold step gives mm.
 
-### `unfold.py`: trải phẳng
+### `unfold.py`: unfolding
 
-1. Mỗi tam giác được trải phẳng từ chính hình dạng 3D của nó. Sau đó nó chỉ bị xoay và tịnh tiến, tối đa O(log n) lần (luôn di chuyển mảnh nhỏ hơn), nên độ dài và diện tích đúng tới sai số làm tròn.
-2. Mảnh lớn dần theo kiểu Kruskal trên đồ thị đối ngẫu (mặt là đỉnh, cạnh chung là cạnh). Một lần ghép bị từ chối khi làm mặt chồng lên nhau, khi mảnh kèm tai dán không còn vừa trang, hoặc khi nó khép lại một cạnh `force_cut`.
-3. Lời giải tự động chỉ phụ thuộc lưới và thiết lập: thử nhiều thứ tự cạnh tất định (cạnh đồng phẳng luôn trước), cải thiện thứ tự hứa hẹn nhất bằng simulated annealing có seed cố định, giữ lời giải có điểm thấp nhất: `số mảnh + 0,25 × số tai dán vẫn đè`, sau đó là tổng chiều dài cắt ngắn nhất. Một mẫu thêm vài mảnh mà tai dán cắt được tốt hơn một dải xoắn dài với tai dán chồng chéo. Kết quả được cache ở `work/unfold_cache.json`.
-4. Override cạnh chỉ dựng lại các mảnh bị ảnh hưởng; mảnh khác giữ nguyên toạ độ. Gỡ override (`auto`) cho lại đúng kết quả cũ.
-5. Tai dán được đặt như thể không có override tai dán, rồi mới áp lật/ẩn. Thứ tự thử khi tai đè: đổi phía, thu nhỏ tới 2 mm, vát lệch từng cạnh bên quanh vật cản (cao tới 1 mm, đỉnh luôn ≥ 30 % đáy). Không còn cách: mép ≤ 10 mm thì tự ẩn (`FLAP_AUTO_HIDDEN`), mép dài hơn thì giữ kích thước nhỏ nhất và báo `FLAP_OVERLAP`.
-6. Dấu gập: với mặt có pháp tuyến ngoài n1, điểm p trên cạnh chung và trọng tâm mặt kề c2, `dot(c2 − p, n1) < 0` là gập lồi, `> 0` là gập lõm; góc dưới ngưỡng là phẳng, không vẽ.
+1. Each triangle is laid flat from its own 3D shape. After that it is only rotated and translated, at most O(log n) times (always moving the smaller piece), so lengths and areas are correct up to rounding error.
+2. Pieces grow Kruskal-style on the dual graph (faces are vertices, shared edges are edges). A merge is rejected when it makes faces overlap, when the piece with its flaps no longer fits the page, or when it would close a `force_cut` edge.
+3. The automatic solution depends only on the mesh and the settings: it tries several deterministic edge orders (coplanar edges always first), improves the most promising order with simulated annealing using a fixed seed, and keeps the solution with the lowest score: `number of pieces + 0.25 × number of flaps that still overlap`, then the shortest total cut length. A pattern with a few more pieces but cuttable flaps beats one long twisted strip with flaps overlapping each other. The result is cached in `work/unfold_cache.json`.
+4. An edge override rebuilds only the affected pieces; other pieces keep their coordinates. Removing an override (`auto`) gives back exactly the earlier result.
+5. Flaps are placed as if there were no flap overrides, and the flip/hide is applied afterwards. When a flap overlaps, the order of attempts is: switch sides, shrink down to 2 mm, angle each side edge around the obstacle (up to 1 mm high, the tip always ≥ 30 % of the base). If nothing works: an edge ≤ 10 mm gets its flap hidden automatically (`FLAP_AUTO_HIDDEN`), a longer edge keeps the smallest size and reports `FLAP_OVERLAP`.
+6. Fold sign: for a face with outward normal n1, a point p on the shared edge and the neighboring face's centroid c2, `dot(c2 − p, n1) < 0` is a mountain fold and `> 0` is a valley fold; an angle below the threshold is flat and not drawn.
 
-### `pack_layout.py`: xếp trang
+### `pack_layout.py`: page packing
 
-- Hình chiếm chỗ của một mảnh = các tam giác + tai dán đang hiện. Mảnh được lồng theo hình thật: `padding_mm` là khoảng cách nhỏ nhất giữa hai đa giác, hộp bao được phép chồng nhau.
-- Mỗi trang là một lưới ô vuông (0,5 mm khi đủ ngân sách tính toán, thô hơn với mô hình lớn). Lưới ô được làm bảo thủ, nên một vị trí trống trên lưới cũng trống thật về hình học. Toàn bộ vị trí trống của một mảnh trên một trang tính bằng một phép tương quan FFT.
-- Góc xoay thử: 0/90/180/270, bốn góc của hình chữ nhật bao nhỏ nhất, bốn góc thẳng hàng cạnh dài nhất của bao lồi với trục trang; tìm mịn hơn nếu không góc nào vừa.
-- First-fit tham lam qua các trang, vài thứ tự và luật đặt trong một ngân sách tất định; chọn ít trang nhất, rồi gọn nhất. Vị trí cuối cùng được kiểm lại bằng hình học chính xác (shapely). Chạy lại cho đúng từng byte.
+- The footprint of a piece is its triangles plus the flaps currently shown. Pieces are nested by their true shape: `padding_mm` is the minimum distance between two polygons, and bounding boxes are allowed to overlap.
+- Each page is a square-cell grid (0.5 mm when the compute budget allows, coarser for large models). The cell grid is made conservative, so a free spot on the grid is also free geometrically. All free positions of a piece on a page are computed with one FFT correlation.
+- Rotation angles tried: 0/90/180/270, the four angles of the smallest bounding rectangle, the four angles that align the longest edge of the convex hull with the page axes; a finer search if none fits.
+- Greedy first-fit across pages, with a few orderings and placement rules inside a deterministic budget; picks the fewest pages, then the most compact. The final positions are re-checked with exact geometry (shapely). A rerun gives identical bytes.
 
-### `render_preview.py` và `export_print.py`: vẽ và xuất
+### `render_preview.py` and `export_print.py`: drawing and export
 
-- Hình vẽ một trang được tính **một lần** (`page_primitives`) và dùng chung cho PNG preview, PDF và SVG, nên preview không thể khác bản in.
-- Kiểu nét theo `common.LINE_STYLES`: cắt liền 0,35 mm; gập lồi chấm gạch 0,25 mm; gập lõm đứt đều 0,25 mm; tai dán mảnh 0,15 mm. Nét đứt là dash pattern thật (`stroke-dasharray`, toán tử `d` của PDF), không phải nhiều đoạn ngắn.
-- Nhãn cặp `P…` được đặt theo thứ tự ưu tiên: trong mặt cạnh mép; trên tai dán; đường dẫn tới chỗ trống của cùng mảnh; chữ vắt qua đường gập; cuối cùng là cỡ 0,92 mm. Nhãn không bao giờ nằm trên phần giấy bỏ đi. Mép ngắn và trang đông được xử lý trước; mọi nhãn đặt ở cỡ nhỏ nhất trước rồi mới phóng to nơi còn chỗ. Kết quả ghi ra `work/labels.json` để `qa` kiểm.
-- PDF qua reportlab, nhúng font DejaVu Sans (đủ dấu tiếng Việt); thước 50 mm chính xác; SVG đúng khổ (`width="210mm"`, `viewBox="0 0 210 297"`).
+- The drawing of a page is computed **once** (`page_primitives`) and shared by the PNG preview, the PDF and the SVG, so the preview cannot differ from the printout.
+- Line styles follow `common.LINE_STYLES`: cut solid 0.35 mm; mountain fold dash-dot 0.25 mm; valley fold evenly dashed 0.25 mm; flap thin 0.15 mm. A dashed line is a real dash pattern (`stroke-dasharray`, the PDF `d` operator), not many short segments.
+- Pair labels `P…` are placed in this order of preference: inside the face next to the edge; on the flap; a leader line to free space on the same piece; text straddling a fold line; finally size 0.92 mm. A label never sits on discarded paper. Short edges and crowded pages are handled first; every label is placed at the smallest size first and enlarged where there is room. The result is written to `work/labels.json` so `qa` can check it.
+- The PDF is made with reportlab and embeds the DejaVu Sans font (it covers non-English piece and project names); the 50 mm ruler is exact; the SVG has the exact sheet size (`width="210mm"`, `viewBox="0 0 210 297"`).
 
-### `project.py`: điểm vào cho chỉnh sửa và tra cứu
+### `project.py`: entry point for edits and lookups
 
-| Lệnh con | Vai trò |
+| Subcommand | Role |
 |---|---|
-| `new` | Tạo project, chép và khoá file gốc |
-| `seam`, `flap`, `island` | Đổi ý định: dựng state mới, chạy lại unfold/pack/preview, ghi state khi thành công |
-| `status` | Giai đoạn, số liệu tổng, file cũ, `next_step` |
-| `qa` | Kiểm tra độc lập trên JSON: diện tích và chiều tam giác, độ dài cạnh so với lưới × tỷ lệ, chồng lấn, tai dán, tràn trang, góc hẹp, cạnh ngắn, nhãn thiếu. Trả `pass` và `issues[]` kèm `suggestion` là lệnh slash |
-| `show` | Tra một hay nhiều ID, không toạ độ, để Claude khỏi phải đọc file JSON lớn |
+| `new` | Create a project, copy and lock the source file |
+| `seam`, `flap`, `island` | Change intent: build a new state, rerun unfold/pack/preview, write the state on success |
+| `status` | Stage, summary numbers, stale files, `next_step` |
+| `qa` | Independent check on the JSON: triangle areas and orientation, edge lengths against the mesh × scale, overlap, flaps, page overflow, narrow corners, short edges, missing labels. Returns `pass` and `issues[]` with a `suggestion` that is a slash command |
+| `show` | Look up one or more IDs, with no coordinates, so Claude does not have to read large JSON files |
 
-`qa` cố ý không tin số liệu mà các script khác tự báo: nó tính lại từ `normalized.obj` và các file JSON.
+`qa` deliberately does not trust the numbers the other scripts report: it recomputes from `normalized.obj` and the JSON files.
 
-## 5. Tầng Claude Code
+## 5. The Claude Code layer
 
-### `CLAUDE.md` và `rules/`
+### `CLAUDE.md` and `rules/`
 
-`CLAUDE.md` được Claude Code nạp mỗi phiên: vai trò, quy tắc cứng, quy ước toạ độ, cách gọi Python, quy trình. Ba file trong `.claude/rules/`:
+`CLAUDE.md` is loaded by Claude Code every session: role, hard rules, coordinate conventions, how to call Python, workflow. Three files in `.claude/rules/`:
 
-- `geometry-invariants.md`: tám bất biến mọi kết quả phải thoả (diện tích, độ dài, không lật gương, không chồng lấn, dấu gập, đúng một tai mỗi cặp, tai không đè, cạnh biên không có tai);
-- `print-standards.md`: khổ giấy, lề, kiểu nét, thước, giấy gợi ý;
-- `token-efficiency.md`: đọc tóm tắt trước, không in danh sách đỉnh/mặt, tra bằng `project.py show`.
+- `geometry-invariants.md`: the eight invariants every result must satisfy (area, length, no mirroring, no overlap, fold sign, exactly one flap per pair, flaps do not overlap, boundary edges have no flap);
+- `print-standards.md`: paper sizes, margin, line styles, ruler, suggested paper;
+- `token-efficiency.md`: read summaries first, never print vertex/face lists, look up with `project.py show`.
 
-### Lệnh slash (`commands/`)
+### Slash commands (`commands/`)
 
-Mỗi file là một lệnh: mô tả, gợi ý tham số, danh sách công cụ được phép (chỉ đúng các script cần) và các bước. Lệnh nào cũng mở đầu bằng cùng một khung: không tự tính số, không sửa `state.json`/`work/`, thiếu tham số thì hỏi, `ok: false` thì báo mã lỗi và dừng.
+Each file is one command: a description, an argument hint, the list of allowed tools (only the scripts it needs) and the steps. Every command opens with the same block: do not compute numbers yourself, do not edit `state.json`/`work/`, ask when a parameter is missing, report the error code and stop on `ok: false`.
 
-### Agent (`agents/`)
+### Agents (`agents/`)
 
-| Agent | Model | Dùng bởi | Quyền | Việc |
+| Agent | Model | Used by | Permissions | Job |
 |---|---|---|---|---|
-| `mesh-inspector` | sonnet | `/prep` | Bash, Read | Chạy `mesh_prep`, đánh giá lưới, kết luận phù hợp / khó / cần giảm mặt |
-| `unfolder-optimizer` | opus | theo yêu cầu | Bash, Read | Giảm số mảnh: thử nối từng cạnh, giữ hay hoàn tác, tối đa 15 thay đổi |
-| `print-qa` | sonnet | `/qa` | Bash, Read | Chạy `qa`, xem từng trang PNG, trả danh sách sửa theo ID kèm lệnh; không đổi state |
-| `assembly-guide` | sonnet | `/export-pattern` | Bash, Read, Write | Dựng đồ thị mảnh từ `show islands`, viết `assembly_guide.md`; chỉ được ghi file đó |
+| `mesh-inspector` | sonnet | `/prep` | Bash, Read | Runs `mesh_prep`, assesses the mesh, concludes suitable / hard / needs face reduction |
+| `unfolder-optimizer` | opus | on request | Bash, Read | Reduces the piece count: tries joining edges one at a time, keeps or reverts, at most 15 changes |
+| `print-qa` | sonnet | `/qa` | Bash, Read | Runs `qa`, looks at each page PNG, returns a fix list by ID with commands; does not change state |
+| `assembly-guide` | sonnet | `/export-pattern` | Bash, Read, Write | Builds the piece graph from `show islands`, writes `assembly_guide.md`; may write only that file |
 
-Giao việc cho agent giữ phiên chính gọn (agent đọc PNG, chạy nhiều lệnh tra cứu) và cho phép chọn model hợp với độ khó.
+Handing work to agents keeps the main session short (an agent reads PNGs and runs many lookups) and lets you pick a model that fits the difficulty.
 
-### Skill (`skills/`)
+### Skills (`skills/`)
 
-Kiến thức nền nạp khi cần: `mesh-prep`, `unfold-engine`, `pack-export` mô tả script, trường JSON và mã lỗi của từng giai đoạn. `uv-texture-roadmap` là thiết kế giai đoạn 2 (in texture), **chưa có code**.
+Background knowledge loaded when needed: `mesh-prep`, `unfold-engine` and `pack-export` describe the scripts, JSON fields and error codes of each stage. `uv-texture-roadmap` is the phase 2 design (texture printing) and has **no code yet**.
 
-### Bảo vệ file gốc: ba lớp
+### Protecting the source file: three layers
 
-1. Hệ thống file: `project.py new` đặt `chmod a-w` cho file trong `input/`.
-2. Quyền Claude Code: `settings.json` có `deny: Edit(/projects/*/input/**)`.
-3. Hook `PreToolUse` (`hooks/guard_input.py`): chặn Bash/Edit/Write nhắm vào `input/` (xoá, chuyển, ghi đè, `chmod`…). Đây là lớp chống tai nạn, không phải sandbox: nó tách lệnh shell đơn giản và có thể bị qua mặt bởi lệnh cố tình. Hook chỉ dùng thư viện chuẩn, chạy được bằng `python3` hệ thống trước khi có `.venv`.
+1. File system: `project.py new` applies `chmod a-w` to the files in `input/`.
+2. Claude Code permissions: `settings.json` has `deny: Edit(/projects/*/input/**)`.
+3. A `PreToolUse` hook (`hooks/guard_input.py`): blocks Bash/Edit/Write aimed at `input/` (delete, move, overwrite, `chmod`…). This is a guard against accidents, not a sandbox: it splits simple shell commands and can be bypassed by a deliberate command. The hook uses only the standard library and runs with the system `python3` before `.venv` exists.
 
-`settings.json` cũng cho phép sẵn các lệnh `.venv/bin/python scripts/<script>.py …` và `pytest` (cả dạng Windows), nên quy trình chạy không bị hỏi quyền liên tục.
+`settings.json` also pre-allows the `.venv/bin/python scripts/<script>.py …` commands and `pytest` (in Windows form too), so the workflow does not keep asking for permission.
 
-## 6. Nguyên tắc thiết kế
+## 6. Design principles
 
-- **Số liệu chỉ từ script.** Claude điều phối và giải thích, không tính.
-- **Tất định.** Cùng lưới, cùng thiết lập, cùng override: cùng kết quả từng byte. Annealing dùng seed cố định; cache sai hay mất thì tính lại, không bao giờ đổi kết quả.
-- **Chỉnh sửa cục bộ và đảo ngược được.** Một thay đổi chỉ chạm vào mảnh liên quan; gỡ nó khôi phục đúng bản cũ.
-- **Không ép.** Thay đổi không hợp lệ hình học bị từ chối có mã lỗi (`JOIN_OVERLAP`…), không bao giờ cho ra mẫu sai.
-- **Preview là bản in.** Cùng một mã vẽ cho PNG, PDF và SVG.
-- **Kiểm tra độc lập.** `qa` không tin số mà script khác tự báo.
-- **Hợp đồng trước.** Mọi thay đổi giao diện giữa các script sửa `CONTRACT.md` trước, rồi code và test theo.
+- **Numbers only from scripts.** Claude orchestrates and explains; it does not compute.
+- **Deterministic.** Same mesh, same settings, same overrides: the same result byte for byte. Annealing uses a fixed seed; a wrong or missing cache is recomputed and never changes the result.
+- **Local, reversible edits.** A change only touches the pieces involved; removing it restores the earlier result exactly.
+- **No forcing.** A change that is geometrically invalid is rejected with an error code (`JOIN_OVERLAP`…) and never produces a wrong pattern.
+- **The preview is the printout.** The same drawing code produces the PNG, PDF and SVG.
+- **Independent checking.** `qa` does not trust numbers that other scripts report themselves.
+- **Contract first.** Any change to an interface between scripts edits `CONTRACT.md` first, then the code and tests follow.
 
-## 7. Quy ước toạ độ
+## 7. Coordinate conventions
 
-- 3D: hệ tay phải, trục lên **+Z**. Mặt trước CCW nhìn từ ngoài.
-- 2D: mm, mặt trước vẫn CCW (diện tích có dấu dương), không bao giờ lật gương. Mặt in là mặt ngoài của mô hình.
-- Trang: gốc ở góc dưới trái, x sang phải, y lên. SVG chỉ lật y lúc vẽ.
-- Chỉ số mặt và đỉnh bắt đầu từ 0. ID: `E001` (cạnh, theo cặp đỉnh sắp xếp), `P001` (cặp, cấp một lần, không dùng lại), `I1` (mảnh, theo diện tích giảm dần).
+- 3D: right-handed, up axis **+Z**. Front faces are CCW seen from outside.
+- 2D: mm, front faces are still CCW (positive signed area), never mirrored. The printed side is the outside of the model.
+- Page: origin at the bottom-left, x to the right, y up. SVG flips y only at draw time.
+- Face and vertex indices start at 0. IDs: `E001` (edge, by sorted vertex pair), `P001` (pair, issued once, never reused), `I1` (piece, by decreasing area).
 
-## 8. Hướng mở rộng
+## 8. Possible extensions
 
-- **In texture (giai đoạn 2)**: dữ liệu đã có (`work/uv_source.json`, toạ độ tam giác 2D trong `unfold.json`, phép đặt trong `layout.json`). Thuật toán dự kiến: biến đổi affine từng tam giác từ ảnh texture sang trang, bleed 0,5-1 mm, chèn làm lớp nền dưới đường nét. Xem [`.claude/skills/uv-texture-roadmap/SKILL.md`](../.claude/skills/uv-texture-roadmap/SKILL.md).
-- Thêm khổ giấy: `common.PAPER_SIZES`, rồi hợp đồng và test.
+- **Texture printing (phase 2)**: the data already exists (`work/uv_source.json`, the 2D triangle coordinates in `unfold.json`, the placements in `layout.json`). The planned algorithm: a per-triangle affine transform from the texture image to the page, 0.5-1 mm bleed, inserted as a background layer under the line work. See [`.claude/skills/uv-texture-roadmap/SKILL.md`](../.claude/skills/uv-texture-roadmap/SKILL.md).
+- Adding a paper size: `common.PAPER_SIZES`, then the contract and tests.

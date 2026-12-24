@@ -216,7 +216,7 @@ class Geometry:
         if len(bad):
             raise UnfoldError(
                 "DEGENERATE_FACE",
-                f"Lưới có {len(bad)} tam giác suy biến (diện tích bằng 0); hãy chạy lại mesh_prep.",
+                f"The mesh has {len(bad)} degenerate triangles (zero area); re-run mesh_prep.",
                 {"faces": bad[:20].tolist(), "face_count": len(bad)},
             )
         self.area3 = dbl / 2.0
@@ -377,12 +377,12 @@ def _check_single_faces(geo: Geometry, sheet: Sheet, height: float) -> None:
     max_h = math.floor(best * height * 100) / 100
     ext = geo.V.max(axis=0) - geo.V.min(axis=0)
     lying = bool(ext[2] < ext.max())
-    hint = (" Mô hình dài nhất không theo Z nên có thể đang nằm ngang: thử /prep <ten> --up y "
-            "(glTF thì --up z) rồi /unfold lại." if lying else "")
+    hint = (" The model's longest extent is not along Z, so it may be lying on its side: try /prep <name> --up y "
+            "(--up z for glTF), then re-run /unfold." if lying else "")
     raise UnfoldError(
         "FACE_TOO_LARGE",
-        f"Có {len(bad)} tam giác không lọt vùng in được dù xoay hướng nào. "
-        f"Chiều cao tối đa khoảng {max_h:g} mm, hoặc dùng khổ giấy lớn hơn / lề nhỏ hơn." + hint,
+        f"{len(bad)} triangles do not fit the printable area at any rotation. "
+        f"The maximum height is about {max_h:g} mm; or use larger paper / a smaller margin." + hint,
         {"max_height_mm": max_h, "height_mm": height, "faces": bad[:20], "face_count": len(bad),
          "longest_axis_not_z": lying},
     )
@@ -1044,9 +1044,9 @@ def edit_islands(B: Builder, X0: np.ndarray, order: np.ndarray, cuts: set[int], 
     ids = geo.table.ids
     for e in joins:
         if not geo.joinable[e]:
-            why = "cạnh biên, chỉ có một mặt" if geo.boundary[e] else "cạnh non-manifold hoặc hai mặt ngược chiều"
+            why = "boundary edge with only one face" if geo.boundary[e] else "non-manifold edge or two oppositely oriented faces"
             raise UnfoldError(
-                "JOIN_INVALID", f"Không thể ép nối {ids[e]}: {why}.",
+                "JOIN_INVALID", f"Cannot force-join {ids[e]}: {why}.",
                 {"edge": ids[e], "faces": [f for f, _ in geo.table.edge_faces[e]]},
             )
     groups = _edited_groups(B, cuts, joins)
@@ -1102,7 +1102,7 @@ def _force_joins(B: Builder, joins: list[int]) -> None:
                 continue
             raise UnfoldError(
                 "JOIN_CYCLE",
-                f"Không thể ép nối {ids[e]}: các cạnh ép nối tạo thành vòng kín không trải phẳng được.",
+                f"Cannot force-join {ids[e]}: the forced joins form a closed loop that cannot be flattened.",
                 {"edge": ids[e], "forced_edges": forced_ids},
             )
         res = B.merge(e, forced=True)
@@ -1115,12 +1115,12 @@ def _force_joins(B: Builder, joins: list[int]) -> None:
             continue
         if res[0] == "overlap":
             raise UnfoldError(
-                "JOIN_OVERLAP", f"Không thể ép nối {ids[e]}: các mặt sẽ chồng lên nhau khi trải phẳng.",
+                "JOIN_OVERLAP", f"Cannot force-join {ids[e]}: the faces would overlap when flattened.",
                 {"edge": ids[e], "overlapping_faces": [list(p) for p in res[1][:20]],
                  "overlap_count": len(res[1]), "forced_edges": forced_ids},
             )
         raise UnfoldError(
-            "JOIN_TOO_LARGE", f"Không thể ép nối {ids[e]}: mảnh ghép không lọt vùng in được của trang.",
+            "JOIN_TOO_LARGE", f"Cannot force-join {ids[e]}: the merged island does not fit the printable area of the page.",
             {"edge": ids[e], "forced_edges": forced_ids,
              "printable_mm": [round(B.sheet.w, 3), round(B.sheet.h, 3)]},
         )
@@ -1132,14 +1132,14 @@ def _force_joins(B: Builder, joins: list[int]) -> None:
 
 def _no_uv(mode: str, reason: str) -> UnfoldError:
     why = {
-        "missing": "không có work/uv_source.json (file gốc không có UV, hoặc UV đã bị bỏ khi giảm mặt --decimate)",
-        "stale": "work/uv_source.json không khớp normalized.obj hiện tại (hãy chạy lại /prep)",
-        "invalid": "work/uv_source.json bị hỏng hoặc sai cấu trúc (hãy chạy lại /prep)",
+        "missing": "work/uv_source.json is missing (the source file has no UV, or the UV was dropped by --decimate)",
+        "stale": "work/uv_source.json does not match the current normalized.obj (re-run /prep)",
+        "invalid": "work/uv_source.json is corrupted or malformed (re-run /prep)",
     }[reason]
     return UnfoldError(
         "NO_UV",
-        f"Không cắt theo {'UV' if mode == 'uv' else 'vật liệu'} được: {why}. "
-        "Dùng --seams auto để trải tự động.",
+        f"Cannot cut along {'UV seams' if mode == 'uv' else 'materials'}: {why}. "
+        "Use --seams auto to unfold automatically.",
         {"seam_source": mode, "reason": reason},
     )
 
@@ -1351,7 +1351,7 @@ def _orient(B: Builder, c: int, sheet: Sheet) -> Island:
             slack = np.minimum(sheet.w - ew, sheet.h - eh)
             n = np.lexsort((np.round(angs, 7), -np.round(slack, 6)))[0]
             if slack[n] < -0.9 * FIT_SLACK_MM:
-                raise UnfoldError("INTERNAL_CHECK", "Mảnh không lọt trang dù đã kiểm tra.", {"face": f0})
+                raise UnfoldError("INTERNAL_CHECK", "Island does not fit the page despite the earlier check.", {"face": f0})
             pick = angs[n]
     B.X[isl.faces] = _rotate(B.X[isl.faces] - o, phi + float(pick))
     return isl
@@ -1884,7 +1884,7 @@ def _self_check(geo: Geometry, P: np.ndarray, islands: list[Island], welded: np.
             problems["overlapping_faces"] = bad[:20]
     if problems:
         raise UnfoldError("INTERNAL_CHECK",
-                          "Kết quả trải phẳng không qua được bước tự kiểm tra; không ghi file.", problems)
+                          "The unfolding result failed the self-check; no file written.", problems)
     return float(err.max())
 
 
@@ -1977,14 +1977,14 @@ def _number(settings: dict, key: str, allow_zero: bool) -> float:
     except (TypeError, ValueError):
         v = math.nan
     if not math.isfinite(v) or v < 0 or (v == 0 and not allow_zero):
-        raise UnfoldError("BAD_SETTING", f"Giá trị {key} không hợp lệ: {settings.get(key)!r}.", {"setting": key})
+        raise UnfoldError("BAD_SETTING", f"Invalid {key} value: {settings.get(key)!r}.", {"setting": key})
     return v
 
 
 def _seam_source(settings: dict) -> str:
     mode = settings.get("seam_source", "auto")
     if mode not in SEAM_SOURCES:
-        raise UnfoldError("BAD_SETTING", f"Giá trị seam_source không hợp lệ: {mode!r} (auto, uv hoặc material).",
+        raise UnfoldError("BAD_SETTING", f"Invalid seam_source value: {mode!r} (auto, uv or material).",
                           {"setting": "seam_source"})
     return mode
 
@@ -2004,12 +2004,12 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
     margin = _number(st, "margin_mm", True)
     x0, y0, x1, y1 = common.printable_rect(st["paper"], margin)
     if x1 - x0 <= 0 or y1 - y0 <= 0:
-        raise UnfoldError("BAD_SETTING", f"Lề {margin:g} mm quá lớn so với khổ giấy.", {"setting": "margin_mm"})
+        raise UnfoldError("BAD_SETTING", f"Margin {margin:g} mm is too large for the paper size.", {"setting": "margin_mm"})
     if not len(faces):
-        raise UnfoldError("EMPTY_MESH", "normalized.obj không có mặt nào.", {})
+        raise UnfoldError("EMPTY_MESH", "normalized.obj has no faces.", {})
     size = vertices.max(0) - vertices.min(0)
     if not np.isfinite(size).all() or size[2] <= 1e-9 * size.max():
-        raise UnfoldError("FLAT_MODEL", "Mô hình phẳng theo trục Z nên không thể tính tỉ lệ từ chiều cao.",
+        raise UnfoldError("FLAT_MODEL", "The model is flat along the Z axis, so the scale cannot be computed from its height.",
                           {"size": size.tolist()})
 
     scale = height / float(size[2])
@@ -2029,20 +2029,20 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
         if not src:
             warnings.append(warn(
                 "NO_SOURCE_SEAMS",
-                ("Mô hình chỉ có một vật liệu (không có ranh giới vật liệu giữa hai mặt kề nhau)"
-                 if seam_mode == "material" else "UV của mô hình không có đường nối nào")
-                + "; kết quả giống --seams auto."))
+                ("The model has only one material (no material boundary between adjacent faces)"
+                 if seam_mode == "material" else "The model's UV has no seams")
+                + "; the result is the same as --seams auto."))
 
     cuts: set[int] = set()
     joins: list[int] = []
     edge_over = state["overrides"].get("edges") or {}
     for key, val in sorted(edge_over.items()):
         if val not in ("force_cut", "force_join"):
-            raise UnfoldError("BAD_OVERRIDE", f"Override không hợp lệ cho {key}: {val!r}.",
+            raise UnfoldError("BAD_OVERRIDE", f"Invalid override for {key}: {val!r}.",
                               {"edge": key, "value": val})
         if key not in index:
             raise UnfoldError("JOIN_INVALID" if val == "force_join" else "UNKNOWN_ID",
-                              f"Không có cạnh {key} trong lưới.", {"edge": key})
+                              f"Edge {key} does not exist in the mesh.", {"edge": key})
         if val == "force_cut":
             cuts.add(index[key])
         else:
@@ -2146,7 +2146,7 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
         shift[n] = pts.min(0)
         ext = (pts - shift[n]).max(0)
         if ext[0] > x1 - x0 or ext[1] > y1 - y0:
-            raise UnfoldError("INTERNAL_CHECK", "Mảnh kèm tai dán vượt vùng in được; không ghi file.",
+            raise UnfoldError("INTERNAL_CHECK", "Island with its flaps exceeds the printable area; no file written.",
                               {"island": isl.id, "size_mm": _pt(ext)})
         isl.bbox = [0.0, 0.0, float(ext[0]), float(ext[1])]
         P[isl.faces] = B.X[isl.faces, :3] - shift[n]
@@ -2195,13 +2195,13 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
             rec["pairs"] = mine
         edges_out.append(rec)
         if reason == "non_manifold":
-            msg = (f"Cạnh {ids[e]} có {len(fs)} mặt; luôn cắt và dán từng cặp." if len(fs) > 2
-                   else f"Hai mặt ở cạnh {ids[e]} ngược chiều nhau; luôn cắt.")
+            msg = (f"Edge {ids[e]} has {len(fs)} faces; it is always cut and glued in pairs." if len(fs) > 2
+                   else f"The two faces at edge {ids[e]} are oppositely oriented; always cut.")
             warnings.append(warn("NON_MANIFOLD", msg, edge=ids[e]))
         if e in geo.leftover:
             warnings.append(warn(
                 "NON_MANIFOLD_LEFTOVER",
-                f"Cạnh {ids[e]}: mặt {', '.join(map(str, geo.leftover[e]))} không có mặt nào để dán cùng.",
+                f"Edge {ids[e]}: face {', '.join(map(str, geo.leftover[e]))} has no partner face to glue to.",
                 edge=ids[e], faces=geo.leftover[e]))
 
     # ---- pairs ----
@@ -2228,17 +2228,17 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
             rec["key"] = pair_keys[p]
         pairs_out.append(rec)
         if slit[p]:
-            warnings.append(warn("SLIT", f"Cặp {pair_ids[p]} là đường xẻ trong cùng một mảnh; không cần tai dán.",
+            warnings.append(warn("SLIT", f"Pair {pair_ids[p]} is a slit inside a single island; no flap needed.",
                                  edge=ids[e], pair=pair_ids[p], island=isl.id))
         elif p in placer.auto_hidden:
             warnings.append(warn(
                 "FLAP_AUTO_HIDDEN",
-                f"Cặp {pair_ids[p]} (cạnh {geo.edge_len(e):.1f} mm) không còn chỗ cho tai dán ở cả hai phía; "
-                f"đã ẩn tai dán: dán mép kề mép (hoặc dán băng keo phía sau). Muốn có tai dán: "
-                f"/edit-flap <ten> show {pair_ids[p]}.", edge=ids[e], pair=pair_ids[p], island=isl.id))
+                f"Pair {pair_ids[p]} (edge {geo.edge_len(e):.1f} mm) has no room for a flap on either side; "
+                f"the flap was hidden: glue edge to edge (or tape it from behind). To get a flap: "
+                f"/edit-flap <name> show {pair_ids[p]}.", edge=ids[e], pair=pair_ids[p], island=isl.id))
         elif rec["flap"]["overlaps"]:
-            what = ", ".join(o.get("pair") or f"mặt {o['face']}" for o in fl.overlaps[:4])
-            warnings.append(warn("FLAP_OVERLAP", f"Tai dán {pair_ids[p]} trên {isl.id} chồng lên {what}.",
+            what = ", ".join(o.get("pair") or f"face {o['face']}" for o in fl.overlaps[:4])
+            warnings.append(warn("FLAP_OVERLAP", f"Flap {pair_ids[p]} on {isl.id} overlaps {what}.",
                                  edge=ids[e], pair=pair_ids[p], island=isl.id))
 
     area2 = _cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) / 2
@@ -2316,8 +2316,8 @@ def run(name: str, state: dict | None = None, *, height=None, flap_width=None, f
         if common.has_overrides(work):
             raise UnfoldError(
                 "MESH_CHANGED",
-                "Lưới đã thay đổi so với lần trải trước nên các chỉnh sửa cũ không còn khớp. "
-                "Chạy lại với --reset để xoá chỉnh sửa.",
+                "The mesh changed since the previous unfolding, so the old edits no longer match. "
+                "Re-run with --reset to clear the edits.",
                 {"state_mesh_hash": work["mesh_hash"], "mesh_hash": mesh_hash},
             )
         work["pair_registry"], work["next_pair"] = {}, 1

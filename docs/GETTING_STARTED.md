@@ -1,19 +1,19 @@
-# Bắt đầu với UNFOLD
+# Getting started with UNFOLD
 
-Tài liệu này đưa bạn từ lúc tải repo về đến khi có bản in PDF đầu tiên.
+This guide takes you from downloading the repo to your first PDF pattern.
 
-## 1. Cần chuẩn bị
+## 1. What you need
 
-| Thành phần | Bắt buộc | Ghi chú |
+| Component | Required | Notes |
 |---|---|---|
-| Python 3.10 trở lên | có | Hook bảo vệ chỉ cần `python3` hệ thống (3.9 cũng chạy) |
-| [Claude Code](https://claude.com/claude-code) | có, nếu muốn điều khiển bằng lệnh slash | CLI, app desktop hoặc extension VS Code/JetBrains đều dùng được |
-| Blender | không | Chỉ dùng cho `/prep <ten> --decimate N` (giảm mặt tự động) |
-| Máy in và giấy 160-250 gsm | để làm mô hình | Xem phần "In và lắp ráp" bên dưới |
+| Python 3.10 or later | yes | The protective hook only needs the system `python3` (3.9 also works) |
+| [Claude Code](https://claude.com/claude-code) | yes, if you want to drive it with slash commands | The CLI, desktop app or VS Code/JetBrains extension all work |
+| Blender | no | Only used by `/prep <name> --decimate N` (automatic face reduction) |
+| A printer and 160-250 gsm paper | to build the model | See "Printing and assembly" below |
 
-Thư viện Python (`requirements.txt`): trimesh, numpy, scipy, shapely, networkx, reportlab, matplotlib, pillow, pytest, pypdf.
+Python libraries (`requirements.txt`): trimesh, numpy, scipy, shapely, networkx, reportlab, matplotlib, pillow, pytest, pypdf.
 
-## 2. Cài đặt
+## 2. Installation
 
 ### macOS / Linux
 
@@ -33,145 +33,145 @@ py -3 -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 ```
 
-Thư mục môi trường ảo phải tên đúng là `.venv` ở gốc repo: các lệnh slash, quyền trong `.claude/settings.json` và `CLAUDE.md` đều gọi `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`).
+The virtual environment folder must be named exactly `.venv` at the repo root: the slash commands, the permissions in `.claude/settings.json` and `CLAUDE.md` all call `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`).
 
-### Kiểm tra cài đặt
+### Verify the installation
 
 ```bash
 .venv/bin/python -m pytest tests -q
 ```
 
-Bộ test kiểm tra các bất biến hình học (độ dài cạnh, diện tích, không lật gương, không chồng lấn), nhãn trên bản in, tai dán và hook bảo vệ. Mất vài phút.
+The test suite checks the geometry invariants (edge lengths, areas, no mirroring, no overlap), the labels on the printout, the glue flaps and the protective hook. It takes a few minutes.
 
-## 3. Mở workspace trong Claude Code
+## 3. Open the workspace in Claude Code
 
 ```bash
 cd UNFOLD
 claude
 ```
 
-Khi mở trong thư mục repo, Claude Code tự đọc:
+When opened in the repo folder, Claude Code automatically reads:
 
-- `CLAUDE.md`: vai trò, quy tắc cứng, quy trình;
-- `.claude/settings.json`: cho phép chạy các script trong `scripts/` mà không hỏi lại, cấm sửa `projects/*/input/`, bật hook `guard_input.py`;
-- `.claude/commands/`, `.claude/agents/`, `.claude/skills/`: lệnh slash, agent và skill của UNFOLD.
+- `CLAUDE.md`: role, hard rules, workflow;
+- `.claude/settings.json`: allows the scripts in `scripts/` to run without prompting, forbids editing `projects/*/input/`, enables the `guard_input.py` hook;
+- `.claude/commands/`, `.claude/agents/`, `.claude/skills/`: UNFOLD's slash commands, agents and skills.
 
-Gõ `/` để thấy các lệnh `/new-model`, `/prep`, `/unfold`, `/pack`, `/qa`, `/export-pattern`, `/model-status`, `/edit-seam`, `/edit-flap`, `/edit-layout`.
+Type `/` to see the commands `/new-model`, `/prep`, `/unfold`, `/pack`, `/qa`, `/export-pattern`, `/model-status`, `/edit-seam`, `/edit-flap`, `/edit-layout`.
 
-## 4. Xem ví dụ có sẵn
+## 4. Look at the included example
 
-Repo kèm một project hoàn chỉnh, `demo_l_shape` (khối chữ L, 20 mặt). Hỏi Claude:
+The repo ships with a complete project, `demo_l_shape` (an L-shaped block, 20 faces). Ask Claude:
 
 ```
 /model-status demo_l_shape
 ```
 
-Claude sẽ báo project đã xuất xong, sẵn sàng in. Các file đáng xem:
+Claude will report that the project is exported and ready to print. Files worth a look:
 
-- `projects/demo_l_shape/work/unfold_preview.png`: mọi mảnh chưa xếp trang, có ID cạnh (`E…`), cặp (`P…`), mảnh (`I…`);
-- `projects/demo_l_shape/work/page_01.png` … `page_03.png`: preview từng trang;
-- `projects/demo_l_shape/output/pattern.pdf`: bản in;
-- `projects/demo_l_shape/output/assembly_guide.md`: hướng dẫn lắp ráp.
+- `projects/demo_l_shape/work/unfold_preview.png`: all pieces before page packing, with edge (`E…`), pair (`P…`) and piece (`I…`) IDs;
+- `projects/demo_l_shape/work/page_01.png` … `page_03.png`: a preview of each page;
+- `projects/demo_l_shape/output/pattern.pdf`: the printout;
+- `projects/demo_l_shape/output/assembly_guide.md`: the assembly guide.
 
-## 5. Project đầu tiên của bạn, từng bước
+## 5. Your first project, step by step
 
-Ví dụ dưới đây dùng lưới mẫu `tests/fixtures/house.obj` (ngôi nhà mái dốc, 16 mặt). Thay bằng file của bạn khi đã quen.
+The example below uses the sample mesh `tests/fixtures/house.obj` (a house with a pitched roof, 16 faces). Replace it with your own file once you are comfortable.
 
-### Bước 1: tạo project
+### Step 1: create the project
 
 ```
 /new-model nha tests/fixtures/house.obj
 ```
 
-File được chép vào `projects/nha/input/` và khoá chỉ đọc. Tên project chỉ gồm chữ, số, `_`, `-` (tối đa 64 ký tự). Với OBJ, file `.mtl` và texture đi kèm cũng được chép theo.
+The file is copied into `projects/nha/input/` and made read-only. A project name may only contain letters, digits, `_` and `-` (at most 64 characters). For OBJ files, the accompanying `.mtl` and textures are copied too.
 
-### Bước 2: chuẩn hoá lưới
+### Step 2: normalize the mesh
 
 ```
 /prep nha
 ```
 
-Agent `mesh-inspector` chạy `mesh_prep.py` và báo: số đỉnh/mặt, lưới có kín không (`watertight`), mức độ phức tạp (`easy` ≤ 40 nhóm mặt phẳng, `medium` ≤ 200, `hard` ≤ 600, `too_many`), lỗi đã sửa. Ngôi nhà mẫu ra mức `easy`.
+The `mesh-inspector` agent runs `mesh_prep.py` and reports: vertex/face counts, whether the mesh is closed (`watertight`), the complexity level (`easy` ≤ 40 planar face groups, `medium` ≤ 200, `hard` ≤ 600, `too_many`), and the defects it fixed. The sample house comes out as `easy`.
 
-Nếu mô hình nằm ngang sau khi chuẩn hoá, script cảnh báo `UP_AXIS_SUSPECT` kèm đúng lệnh cần gõ, ví dụ `/prep nha --up y`.
+If the model lies on its side after normalization, the script warns `UP_AXIS_SUSPECT` and gives the exact command to type, for example `/prep nha --up y`.
 
-### Bước 3: trải phẳng
+### Step 3: unfold
 
 ```
 /unfold nha --height 120
 ```
 
-`--height` là chiều cao mô hình thật theo trục Z, đơn vị mm. Các tham số khác: `--flap-width` (rộng tai dán, mặc định 5 mm), `--fold-threshold` (góc dưới ngưỡng này coi là phẳng, không vẽ, mặc định 3°). Tham số được lưu vào `state.json`, lần sau không cần gõ lại.
+`--height` is the real height of the model along the Z axis, in mm. Other parameters: `--flap-width` (flap width, default 5 mm), `--fold-threshold` (angles below this are treated as flat and not drawn, default 3°). Parameters are saved in `state.json`, so you do not need to type them again next time.
 
-Claude báo số mảnh, số cặp mép dán, số đường gập lồi/lõm và sai số độ dài cạnh lớn nhất (phải xấp xỉ 0). Với ngôi nhà cao 120 mm: 3 mảnh, 11 cặp dán.
+Claude reports the number of pieces, the number of glue seam pairs, the number of mountain/valley fold lines, and the largest edge-length error (it must be approximately 0). For the house at 120 mm tall: 3 pieces, 11 seam pairs.
 
-### Bước 4: tinh chỉnh (tuỳ chọn)
+### Step 4: refine (optional)
 
-Mở `work/unfold_preview.png` để xem. Muốn đổi chỗ cắt hay tai dán thì dùng ID trong ảnh:
+Open `work/unfold_preview.png` to look. To change where the cuts or flaps are, use the IDs in the image:
 
 ```
-/edit-seam nha join P001      # nối hai mảnh dọc mép của cặp P001
-/edit-seam nha auto P001      # trả cạnh đó về lựa chọn tự động
-/edit-flap nha flip P003      # chuyển tai dán của P003 sang mảnh bên kia
+/edit-seam nha join P001      # join the two pieces along the edge of pair P001
+/edit-seam nha auto P001      # return that edge to the automatic choice
+/edit-flap nha flip P003      # move the flap of P003 to the other piece
 ```
 
-Hoặc nói thường: "nối mép P001 lại", "tai dán P003 đè lên mặt, lật sang bên kia đi". Claude sẽ chuyển thành lệnh tương ứng. Lệnh nào không làm được (ví dụ nối gây chồng mặt) sẽ bị từ chối với mã lỗi và project giữ nguyên.
+Or just say it: "join edge P001", "the flap of P003 covers a face, flip it to the other side". Claude will turn it into the matching command. A command that cannot be done (for example a join that would make faces overlap) is refused with an error code and the project stays unchanged.
 
-### Bước 5: xếp trang
+### Step 5: pack the pages
 
 ```
 /pack nha
 ```
 
-Mặc định A4, lề 10 mm. Dùng `--paper Letter` hoặc `--margin 8` nếu cần. Xem `work/page_01.png`… Muốn dời một mảnh: `/edit-layout nha I3 --page 2`.
+The default is A4 with a 10 mm margin. Use `--paper Letter` or `--margin 8` if needed. Look at `work/page_01.png`… To move one piece: `/edit-layout nha I3 --page 2`.
 
-### Bước 6: kiểm tra
+### Step 6: check
 
 ```
 /qa nha
 ```
 
-Agent `print-qa` chạy kiểm tra máy (`project.py qa`) rồi xem từng trang PNG. Kết quả là danh sách lỗi theo ID kèm lệnh sửa, ví dụ `error | trang 2 | P007 | tai dán đè lên mặt | /edit-flap nha flip P007`. Claude không tự sửa nếu bạn chưa đồng ý. Sửa xong thì `/qa` lại đến khi đạt.
+The `print-qa` agent runs the machine check (`project.py qa`) and then looks at each page PNG. The result is a list of problems by ID with a fix command, for example `error | page 2 | P007 | flap covers a face | /edit-flap nha flip P007`. Claude does not fix anything until you agree. After fixing, run `/qa` again until it passes.
 
-### Bước 7: xuất bản in
+### Step 7: export the pattern
 
 ```
 /export-pattern nha
 ```
 
-Kết quả ở `projects/nha/output/`:
+The result is in `projects/nha/output/`:
 
-| File | Nội dung |
+| File | Contents |
 |---|---|
-| `pattern.pdf` | Tất cả các trang, đúng kích thước thật |
-| `pattern_p01.svg` … | Mỗi trang một file SVG, đúng khổ giấy |
-| `pattern.svg` | Mọi trang xếp dọc trong một file |
-| `assembly_guide.md` | Thứ tự gập, thứ tự dán, mép dán cuối, gợi ý giấy và keo |
+| `pattern.pdf` | All pages, at true size |
+| `pattern_p01.svg` … | One SVG file per page, at exact sheet size |
+| `pattern.svg` | All pages stacked vertically in one file |
+| `assembly_guide.md` | Fold order, glue order, last glue edge, paper and glue suggestions |
 
-## 6. In và lắp ráp
+## 6. Printing and assembly
 
-- In ở **100%** (Actual size). Tắt "Fit to page" / "Scale to fit".
-- Đo **thước 50 mm** ở chân mỗi trang. Lệch nghĩa là máy in đã co giãn: chỉnh lại rồi in lại.
-- Giấy 160-200 gsm cho mô hình nhỏ, 200-250 gsm cho mô hình lớn hoặc có mặt phẳng rộng.
-- Ký hiệu trên bản in:
+- Print at **100%** (Actual size). Turn off "Fit to page" / "Scale to fit".
+- Measure the **50 mm ruler** at the bottom of each page. If it is off, the printer has scaled the page: fix the setting and print again.
+- Use 160-200 gsm paper for small models, 200-250 gsm for large models or ones with wide flat faces.
+- Symbols on the printout:
 
-| Nét | Ý nghĩa |
+| Line | Meaning |
 |---|---|
-| Liền, đậm | Đường cắt |
-| Chấm gạch | Gập lồi (mountain): nếp nhô về phía bạn khi nhìn mặt in |
-| Đứt đều | Gập lõm (valley): nếp lõm xuống |
-| Mảnh, nhạt, có nền | Tai dán: cắt theo ba cạnh tự do, gập theo cạnh gốc |
-| `P001` | ID cặp mép dán: dán hai mép cùng ID với nhau |
-| `I1` | ID mảnh |
+| Solid, heavy | Cut line |
+| Dash-dot | Mountain fold: the crease points toward you when you look at the printed side |
+| Evenly dashed | Valley fold: the crease sinks away from you |
+| Thin, light, with a fill | Glue flap: cut along the three free edges, fold along the base edge |
+| `P001` | Seam pair ID: glue the two edges that carry the same ID together |
+| `I1` | Piece ID |
 
-- Rạch nhẹ đường gập (bút cạn mực, mặt sau dao) trước khi gập.
-- Làm theo `assembly_guide.md`: gập thử từng mảnh, rồi dán theo thứ tự đã đánh số, mép cuối cùng được chọn để dễ với tay.
+- Score the fold lines lightly (a dried-out pen, the back of a knife) before folding.
+- Follow `assembly_guide.md`: test-fold each piece, then glue in the numbered order; the last glue edge is chosen to be easy to reach by hand.
 
-## 7. Dùng mô hình của bạn
+## 7. Using your own model
 
-- Định dạng: `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off`.
-- Mô hình low-poly cho kết quả đẹp nhất. Mô hình nhiều mặt cong sẽ ra rất nhiều mảnh nhỏ; khi `/prep` báo `needs_decimation`, giảm mặt bằng `/prep <ten> --decimate N` (cần Blender, thêm `--blender ĐƯỜNG_DẪN` nếu Blender không nằm trong PATH) hoặc giảm trong phần mềm 3D rồi tạo project mới.
-- Lưới hở vẫn trải được: cạnh biên không có tai dán.
-- Trục lên: glTF/GLB coi là Y-up và được xoay; OBJ/STL coi là Z-up. Sai thì dùng `--up y` hoặc `--up z` ở `/prep`.
+- Formats: `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off`.
+- Low-poly models give the best results. A model with many curved faces produces a great many small pieces; when `/prep` reports `needs_decimation`, reduce the faces with `/prep <name> --decimate N` (needs Blender; add `--blender PATH` if Blender is not on your PATH) or reduce them in your 3D software and create a new project.
+- An open mesh can still be unfolded: boundary edges have no glue flaps.
+- Up axis: glTF/GLB is treated as Y-up and rotated; OBJ/STL is treated as Z-up. If that is wrong, use `--up y` or `--up z` with `/prep`.
 
-Bước tiếp theo: đọc [WORKFLOW.md](WORKFLOW.md) để biết từng lệnh chi tiết và cách xử lý lỗi.
+Next step: read [WORKFLOW.md](WORKFLOW.md) for each command in detail and how to handle errors.

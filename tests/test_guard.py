@@ -1,8 +1,8 @@
-"""Tests cho .claude/hooks/guard_input.py và .claude/settings.json.
+"""Tests for .claude/hooks/guard_input.py and .claude/settings.json.
 
-Hook được chạy như một tiến trình con với payload JSON; test chỉ đưa CHUỖI lệnh
-cho hook, không bao giờ thực thi các lệnh nguy hiểm đó. Thư mục gốc dự án giả là
-một thư mục tạm (CLAUDE_PROJECT_DIR).
+The hook runs as a child process with a JSON payload; the tests only feed command
+STRINGS to the hook and never execute those dangerous commands. The fake project
+root is a temporary folder (CLAUDE_PROJECT_DIR).
 """
 import importlib.util
 import io
@@ -18,7 +18,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 HOOK = REPO / ".claude" / "hooks" / "guard_input.py"
 SETTINGS = REPO / ".claude" / "settings.json"
-R = "@R@"  # được thay bằng thư mục gốc tạm trong lệnh/đường dẫn
+R = "@R@"  # replaced with the temporary root folder in commands/paths
 
 
 @pytest.fixture()
@@ -57,11 +57,11 @@ def bash(root_dir, command, cwd=None):
 
 
 # ---------------------------------------------------------------------------
-# Bash: phải chặn
+# Bash: must block
 # ---------------------------------------------------------------------------
 
 BLOCKED = [
-    # xóa
+    # delete
     "rm projects/demo/input/a.obj",
     "rm -f projects/demo/input/a.obj",
     "rm -rf projects/demo/input",
@@ -83,7 +83,7 @@ BLOCKED = [
     "rmdir projects/demo/input",
     "unlink projects/demo/input/a.obj",
     "shred -u projects/demo/input/a.obj",
-    # xóa cả project / projects (kéo theo input)
+    # delete a whole project / projects (takes input with it)
     "rm -rf projects/demo",
     "rm -rf projects/demo/",
     "rm -rf projects",
@@ -92,12 +92,12 @@ BLOCKED = [
     "rm -rf @R@/projects",
     "rm -rf @R@",
     "mv projects/demo projects/demo2",
-    # di chuyển
+    # move
     "mv projects/demo/input/a.obj /tmp/x.obj",
     "mv /tmp/x.obj projects/demo/input/",
     "mv projects/demo/input projects/demo/input_old",
     "mv -t projects/demo/input /tmp/x.obj",
-    # sao chép vào input
+    # copy into input
     "cp /tmp/x.obj projects/demo/input/a.obj",
     "cp -r /tmp/x projects/demo/input/",
     "cp -t projects/demo/input /tmp/x.obj",
@@ -108,7 +108,7 @@ BLOCKED = [
     "install -m 644 /tmp/x projects/demo/input/a.obj",
     "install -d projects/demo/input/sub",
     "scp host:x projects/demo/input/a.obj",
-    # sửa tại chỗ
+    # edit in place
     "sed -i 's/a/b/' projects/demo/input/a.obj",
     "sed -i.bak 's/a/b/' projects/demo/input/a.obj",
     "sed -ni 's/a/b/p' projects/demo/input/a.obj",
@@ -139,7 +139,7 @@ BLOCKED = [
     "find projects/demo/input -type f -exec mv {} /tmp \\;",
     "find projects -name a.obj -delete",
     "find projects/demo -delete",
-    # chuyển hướng
+    # redirection
     "echo hi > projects/demo/input/a.obj",
     "echo hi >> projects/demo/input/a.obj",
     "echo hi>projects/demo/input/a.obj",
@@ -159,7 +159,7 @@ BLOCKED = [
     "git rm projects/demo/input/a.obj",
     "git -C projects/demo/input checkout .",
     "git rm -r projects",
-    # ghép lệnh
+    # compound commands
     "ls && rm projects/demo/input/a.obj",
     "true || rm projects/demo/input/a.obj",
     "ls; rm projects/demo/input/a.obj",
@@ -171,7 +171,7 @@ BLOCKED = [
     "echo $(rm projects/demo/input/a.obj)",
     "echo `rm projects/demo/input/a.obj`",
     "(rm projects/demo/input/a.obj)",
-    # cd rồi sửa
+    # cd, then edit
     "cd projects/demo/input && rm a.obj",
     "cd projects/demo/input; rm *",
     "cd projects/demo/input && echo hi > a.obj",
@@ -183,19 +183,19 @@ BLOCKED = [
     "pushd projects/demo/input && touch x",
     "cd @R@/projects/demo/input && rm a.obj",
     "cd projects && cd demo && cd input && rm a.obj",
-    # shell lồng
+    # nested shell
     "bash -c 'rm projects/demo/input/a.obj'",
     'sh -c "rm -rf projects/demo/input"',
     "sudo bash -lc 'rm projects/demo/input/a.obj'",
     "bash -c 'cd projects/demo/input && rm a.obj'",
     "eval 'rm projects/demo/input/a.obj'",
     "bash <<EOF\nrm projects/demo/input/a.obj\nEOF",
-    # code nội tuyến
+    # inline code
     "python3 -c \"import os; os.remove('projects/demo/input/a.obj')\"",
     "python -c \"import shutil; shutil.rmtree('projects/demo/input')\"",
     "node -e \"require('fs').unlinkSync('projects/demo/input/a.obj')\"",
     "python3 - <<EOF\nimport os\nos.remove('projects/demo/input/a.obj')\nEOF",
-    # không phân tích được (thiếu nháy) nhưng có động từ phá hoại + đường dẫn input
+    # cannot be parsed (missing quote) but has a destructive verb + an input path
     'rm "projects/demo/input/a.obj',
     "rm -rf projects/demo/input '",
     "echo ok; rm projects/demo/input/a.obj \"",
@@ -207,10 +207,10 @@ BLOCKED = [
 def test_bash_blocked(root, command):
     res = bash(root, command)
     assert res.returncode == 2, (command, res.stderr.decode())
-    assert res.stderr.decode("utf-8").strip(), "phải có lý do trên stderr"
+    assert res.stderr.decode("utf-8").strip(), "there must be a reason on stderr"
 
 
-# cwd nằm trong input
+# cwd is inside input
 BLOCKED_CWD_INPUT = [
     "rm a.obj",
     "rm *",
@@ -237,7 +237,7 @@ def test_bash_blocked_cwd_in_project(root, command):
 
 
 def test_bash_blocked_unresolved_variable(root):
-    # biến chưa giải được: đoán theo chữ
+    # unresolved variable: guess from the text
     assert bash(root, 'rm "$UNSET_VAR_XYZ/projects/demo/input/a.obj"').returncode == 2
 
 
@@ -246,7 +246,7 @@ def test_bash_blocked_symlink_into_input(root):
     try:
         link.symlink_to(root / "projects" / "demo" / "input", target_is_directory=True)
     except (OSError, NotImplementedError):
-        pytest.skip("không tạo được symlink")
+        pytest.skip("cannot create a symlink")
     assert bash(root, "rm link_in/a.obj").returncode == 2
 
 
@@ -262,11 +262,11 @@ def test_bash_blocked_with_projects_dir_env(root, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Bash: phải cho qua (đọc, hoặc chỉ nhắc đường dẫn trong chuỗi)
+# Bash: must allow (reads, or just mentioning a path in a string)
 # ---------------------------------------------------------------------------
 
 ALLOWED = [
-    # đọc
+    # reads
     "ls projects/demo/input",
     "ls -la projects/demo/input/",
     "ls projects",
@@ -287,7 +287,7 @@ ALLOWED = [
     "bash -c 'cat projects/demo/input/a.obj'",
     "python3 -c \"print(open('projects/demo/input/a.obj').read())\"",
     "xargs cat projects/demo/input/a.obj",
-    # sao chép ra ngoài
+    # copy out
     "cp projects/demo/input/a.obj /tmp/out.obj",
     "cp projects/demo/input/a.obj projects/demo/work/",
     "cp -r projects/demo/input/* projects/demo/work/",
@@ -295,16 +295,16 @@ ALLOWED = [
     "rsync -a projects/demo/input/ projects/demo/work/",
     "ditto projects/demo/input/a.obj projects/demo/work/a.obj",
     "ln -s projects/demo/input/a.obj /tmp/link",
-    "ln -s projects/demo/input/a.obj",  # ln 1 đối số: tạo link ở cwd (gốc repo), không phải input
+    "ln -s projects/demo/input/a.obj",  # ln with one argument: creates the link in cwd (repo root), not in input
     "mv projects/demo/work/a.obj projects/demo/output/a.obj",
-    # script chỉ nhận đường dẫn input làm tham số
+    # a script that only takes an input path as an argument
     ".venv/bin/python scripts/project.py new demo some/path.obj",
     ".venv/bin/python scripts/project.py new demo projects/demo/input/a.obj",
     ".venv/bin/python scripts/mesh_prep.py projects/demo/input/a.obj --out projects/demo/work/n.obj",
     "python3 scripts/project.py new demo @R@/projects/demo/input/a.obj",
     ".venv/bin/python -m pytest",
     ".venv/bin/python -m pytest tests/test_guard.py -q",
-    # sửa chỗ khác
+    # edits elsewhere
     "rm projects/demo/work/a.obj",
     "rm -rf projects/demo/work",
     "rm -rf projects/demo/output",
@@ -322,7 +322,7 @@ ALLOWED = [
     "echo hi 2>&1 | tee /tmp/x",
     "ls /nonexistent 2>/dev/null",
     "echo a > /dev/null",
-    # chỉ nhắc đường dẫn trong chuỗi
+    # only mentioning a path in a string
     "echo projects/demo/input/a.obj",
     "echo 'rm projects/demo/input/a.obj'",
     'echo "rm -rf projects/demo/input"',
@@ -335,7 +335,7 @@ ALLOWED = [
     'git commit -m "rm projects/demo/input/a.obj"',
     "echo ok\n# rm projects/demo/input/a.obj",
     "cat > projects/demo/work/a.txt <<EOF\nrm projects/demo/input/a.obj\nEOF",
-    # git an toàn
+    # safe git
     "git status",
     "git checkout main",
     "git checkout -b feature/x",
@@ -345,16 +345,16 @@ ALLOWED = [
     "git diff projects/demo/input",
     "git log -- projects/demo/input/a.obj",
     "git restore --staged projects/demo/input/a.obj",
-    # cd vào input chỉ để đọc / sao chép ra ngoài
+    # cd into input only to read / copy out
     "cd projects/demo/input && ls && cat a.obj",
     "cd projects/demo/input && cp a.obj ../work/",
     "cd projects/demo/input && cd ../work && rm -f stale.obj",
     "(cd projects/demo/input && ls); rm -f projects/demo/work/x",
     "cd projects/demo/work && rm -f x",
-    # không phân tích được nhưng không có động từ phá hoại
-    'echo "chưa đóng nháy projects/demo/input',
+    # cannot be parsed but has no destructive verb
+    'echo "unclosed quote projects/demo/input',
     "grep 'foo projects/demo/input/a.obj",
-    # rỗng
+    # empty
     "",
     "   ",
 ]
@@ -373,7 +373,7 @@ def test_bash_allowed_cwd_in_input(root, command):
 
 
 # ---------------------------------------------------------------------------
-# Công cụ sửa file
+# File-editing tools
 # ---------------------------------------------------------------------------
 
 
@@ -417,7 +417,7 @@ def test_edit_blocked_via_symlink(root):
     try:
         link.symlink_to(root / "projects" / "demo" / "input", target_is_directory=True)
     except (OSError, NotImplementedError):
-        pytest.skip("không tạo được symlink")
+        pytest.skip("cannot create a symlink")
     assert edit(root, "Write", "@R@/link_in/a.obj").returncode == 2
     assert edit(root, "Edit", "link_in/a.obj").returncode == 2
 
@@ -450,7 +450,7 @@ def test_read_tool_is_ignored(root):
 
 
 # ---------------------------------------------------------------------------
-# Đầu vào hỏng / lỗi nội bộ: không được làm hỏng phiên
+# Broken input / internal errors: must never break the session
 # ---------------------------------------------------------------------------
 
 
@@ -458,7 +458,7 @@ def test_read_tool_is_ignored(root):
 def test_malformed_stdin_is_allowed(root, raw):
     res = run_hook(None, root, raw=raw)
     assert res.returncode == 0
-    assert res.stderr.decode("utf-8").strip(), "phải có ghi chú trên stderr"
+    assert res.stderr.decode("utf-8").strip(), "there must be a note on stderr"
 
 
 @pytest.mark.parametrize("payload", [
@@ -504,12 +504,12 @@ def test_internal_error_is_allowed_with_note(monkeypatch):
     mod = _load_guard()
 
     def boom(data):
-        raise RuntimeError("lỗi giả lập")
+        raise RuntimeError("simulated failure")
 
     monkeypatch.setattr(mod, "check", boom)
     code, err = _run_main(mod, monkeypatch, {"tool_name": "Bash", "tool_input": {"command": "rm projects/x/input/a"}})
     assert code == 0
-    assert "RuntimeError" in err and "lỗi giả lập" in err
+    assert "RuntimeError" in err and "simulated failure" in err
 
 
 def test_real_block_still_exit_2_in_process(monkeypatch, root):
@@ -563,7 +563,7 @@ def test_settings_allow_not_too_wide(settings):
 def test_settings_hook_registered(settings):
     entries = settings["hooks"]["PreToolUse"]
     guard = [e for e in entries if any("guard_input.py" in h.get("command", "") for h in e["hooks"])]
-    assert guard, "thiếu hook guard_input.py"
+    assert guard, "guard_input.py hook is missing"
     entry = guard[0]
     assert set(entry["matcher"].split("|")) == {"Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"}
     assert all(h["type"] == "command" for h in entry["hooks"])
@@ -576,7 +576,7 @@ def test_hook_script_exists_and_is_python39_compatible():
     compile(src, str(HOOK), "exec")
 
 
-@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="không có /usr/bin/python3")
+@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="/usr/bin/python3 is not available")
 def test_hook_runs_under_system_python(root):
     res = run_hook({"tool_name": "Bash", "tool_input": {"command": "rm projects/demo/input/a.obj"}, "cwd": str(root)},
                    root, python="/usr/bin/python3")
@@ -587,11 +587,11 @@ def test_hook_runs_under_system_python(root):
 
 
 # ---------------------------------------------------------------------------
-# Lệnh hook trong settings.json: thiếu script thì không được chặn phiên
+# Hook command in settings.json: a missing script must not block the session
 # ---------------------------------------------------------------------------
 
 pytestmark_sh = pytest.mark.skipif(shutil.which("sh") is None or shutil.which("python3") is None,
-                                   reason="cần sh và python3")
+                                   reason="needs sh and python3")
 
 
 def _run_settings_command(settings, project_dir, payload):
@@ -626,6 +626,6 @@ def test_settings_command_runs_script_and_blocks(settings, root):
 def test_settings_command_broken_script_does_not_block(settings, root):
     hooks_dir = root / ".claude" / "hooks"
     hooks_dir.mkdir(parents=True)
-    (hooks_dir / "guard_input.py").write_text("def broken(:\n", encoding="utf-8")  # lỗi cú pháp -> exit 1
+    (hooks_dir / "guard_input.py").write_text("def broken(:\n", encoding="utf-8")  # syntax error -> exit 1
     payload = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(root)}
     assert _run_settings_command(settings, root, payload).returncode != 2

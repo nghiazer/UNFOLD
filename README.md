@@ -1,43 +1,43 @@
 # UNFOLD
 
-**Biến mô hình 3D thành mẫu giấy papercraft, điều khiển bằng lời nói qua Claude Code.**
+**Turn a 3D model into a papercraft pattern, driven by plain language through Claude Code.**
 
-UNFOLD là một workspace cho [Claude Code](https://claude.com/claude-code) thay thế cho Pepakura Designer. Không có giao diện đồ hoạ: bạn gõ lệnh slash (`/unfold`, `/edit-seam`, `/qa`…) hoặc nói bằng tiếng Việt, Claude gọi các script Python headless để trải phẳng, xếp trang, kiểm tra và xuất bản in PDF/SVG kèm hướng dẫn lắp ráp.
+UNFOLD is a workspace for [Claude Code](https://claude.com/claude-code) that replaces Pepakura Designer. There is no graphical interface: you type slash commands (`/unfold`, `/edit-seam`, `/qa`…) or just describe what you want in English, and Claude calls headless Python scripts to unfold the mesh, lay out pages, check the result and export a PDF/SVG pattern with an assembly guide.
 
-> *English summary: UNFOLD is a Claude Code workspace that turns a 3D mesh (OBJ, STL, glTF/GLB, PLY, OFF) into a printable papercraft pattern. Deterministic headless Python scripts do all the geometry; Claude orchestrates them through slash commands and subagents, and is forbidden from inventing any number itself. User-facing text is in Vietnamese.*
+> *Summary: UNFOLD turns a 3D mesh (OBJ, STL, glTF/GLB, PLY, OFF) into a printable papercraft pattern. Deterministic headless Python scripts do all the geometry; Claude orchestrates them through slash commands and subagents, and is forbidden from inventing any number itself. User-facing text is in English.*
 
-| Trải phẳng (`work/unfold_preview.png`) | Trang in A4 (`work/page_01.png`) |
+| Unfold (`work/unfold_preview.png`) | A4 page (`work/page_01.png`) |
 |---|---|
-| ![Unfold preview của khối chữ L](projects/demo_l_shape/work/unfold_preview.png) | ![Trang 1 của bản in khối chữ L](projects/demo_l_shape/work/page_01.png) |
+| ![Unfold preview of the L-shaped block](projects/demo_l_shape/work/unfold_preview.png) | ![Page 1 of the L-shaped block pattern](projects/demo_l_shape/work/page_01.png) |
 
-*Ví dụ có sẵn trong repo: [`projects/demo_l_shape/`](projects/demo_l_shape/), khối chữ L 20 mặt, cao 150 mm, 3 mảnh, 13 cặp dán, 3 trang A4. Bản in: [`pattern.pdf`](projects/demo_l_shape/output/pattern.pdf), hướng dẫn: [`assembly_guide.md`](projects/demo_l_shape/output/assembly_guide.md).*
+*Example included in the repo: [`projects/demo_l_shape/`](projects/demo_l_shape/), an L-shaped block with 20 faces, 150 mm tall, 3 pieces, 13 seam pairs, 3 A4 pages. Pattern: [`pattern.pdf`](projects/demo_l_shape/output/pattern.pdf), guide: [`assembly_guide.md`](projects/demo_l_shape/output/assembly_guide.md).*
 
-## Tính năng
+## Features
 
-- **Đọc nhiều định dạng**: OBJ (kể cả n-gon lõm), STL, glTF/GLB (tự xoay Y-up sang Z-up), PLY, OFF. Hàn đỉnh, bỏ mặt suy biến, sửa pháp tuyến lật, tách T-junction, đánh giá độ phức tạp.
-- **Trải phẳng tự động**: chia mảnh (island) sao cho không mặt nào chồng lên nhau, mảnh vừa khổ giấy, ít mảnh và tai dán cắt được. Độ dài cạnh và diện tích giữ đúng tới sai số làm tròn.
-- **Đường gập lồi/lõm đúng chuẩn**: gập lồi (mountain) nét chấm gạch, gập lõm (valley) nét đứt đều, vẫn phân biệt được khi in đen trắng.
-- **Tai dán thông minh**: mỗi cặp mép đúng một tai, tự đổi phía, thu nhỏ, vát lệch để tránh đè lên mặt khác; mép quá ngắn thì tự ẩn và báo.
-- **Chỉnh tay cục bộ**: cắt/nối từng cạnh, lật/ẩn tai dán, khoá trang/xoay/dời mảnh. Mỗi thay đổi chỉ ảnh hưởng mảnh liên quan, gỡ ra thì kết quả trở về y hệt.
-- **Xếp trang theo hình thật**: mảnh nhỏ lồng vào chỗ lõm của mảnh lớn, ít trang nhất, kết quả tất định (chạy lại ra đúng từng byte).
-- **Bản in sẵn sàng**: PDF và SVG đúng kích thước thật, thước 50 mm để kiểm tra tỷ lệ in, chú giải, ID cặp `P001` ở cả hai phía mép dán, ID mảnh `I1`.
-- **Kiểm tra trước khi in**: `/qa` kiểm lại hình học độc lập với số liệu script tự báo, kèm agent xem từng trang PNG và đề xuất lệnh sửa cụ thể.
-- **Hướng dẫn lắp ráp**: agent viết `assembly_guide.md` với thứ tự gập, thứ tự dán và mép dán cuối dễ với tay.
+- **Reads many formats**: OBJ (including concave n-gons), STL, glTF/GLB (Y-up is rotated to Z-up automatically), PLY, OFF. Welds vertices, drops degenerate faces, fixes flipped normals, splits T-junctions, rates complexity.
+- **Automatic unfolding**: splits the model into pieces (islands) so that no face overlaps another, pieces fit the paper, and there are few pieces and cuttable glue flaps. Edge lengths and areas are preserved up to rounding error.
+- **Correct mountain/valley folds**: mountain folds are dash-dot lines, valley folds are evenly dashed lines, still distinguishable when printed in black and white.
+- **Smart glue flaps**: exactly one flap per seam pair, with automatic side switching, shrinking and angled trimming so flaps do not cover other faces; an edge that is too short gets its flap hidden automatically, with a warning.
+- **Local manual edits**: cut or join single edges, flip or hide flaps, lock a page, rotate or move a piece. Each change only affects the pieces involved, and undoing it restores the exact previous result.
+- **Shape-aware page packing**: small pieces nest into the concave parts of larger ones, using as few pages as possible; the result is deterministic (a rerun produces identical bytes).
+- **Print-ready output**: PDF and SVG at true size, a 50 mm ruler to check the print scale, a legend, seam pair IDs `P001` on both sides of each glue edge, and piece IDs `I1`.
+- **Pre-print checks**: `/qa` re-checks the geometry independently of the numbers the scripts report, and an agent looks at each page PNG and proposes specific fix commands.
+- **Assembly guide**: an agent writes `assembly_guide.md` with the fold order, the glue order, and a last glue edge that is easy to reach by hand.
 
-## Bắt đầu nhanh
+## Quick start
 
-Yêu cầu: Python 3.10 trở lên, [Claude Code](https://claude.com/claude-code). Blender chỉ cần nếu muốn giảm mặt tự động (`--decimate`).
+Requirements: Python 3.10 or later, [Claude Code](https://claude.com/claude-code). Blender is only needed for automatic face reduction (`--decimate`).
 
 ```bash
 git clone https://github.com/nghiazer/UNFOLD.git
 cd UNFOLD
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt     # Windows: .venv\Scripts\pip install -r requirements.txt
-.venv/bin/python -m pytest tests -q            # tuỳ chọn: kiểm tra cài đặt
-claude                                         # mở Claude Code trong thư mục repo
+.venv/bin/python -m pytest tests -q            # optional: verify the installation
+claude                                         # open Claude Code in the repo folder
 ```
 
-Trong Claude Code:
+In Claude Code:
 
 ```
 /new-model con_meo ~/Downloads/cat.obj
@@ -48,75 +48,75 @@ Trong Claude Code:
 /export-pattern con_meo
 ```
 
-Kết quả nằm ở `projects/con_meo/output/`. In ở **100%** (Actual size), tắt "Fit to page", rồi đo thước 50 mm trên giấy.
+The result is in `projects/con_meo/output/`. Print at **100%** (Actual size), turn off "Fit to page", then measure the 50 mm ruler on the paper.
 
-Hướng dẫn cài đặt đầy đủ và một ví dụ từng bước: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
+Full installation instructions and a step-by-step example: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
-## Quy trình
+## Workflow
 
 ```mermaid
 flowchart LR
     A["/new-model"] --> B["/prep"]
     B --> C["/unfold"]
-    C --> D{"Tinh chỉnh?"}
+    C --> D{"Refine?"}
     D -- "/edit-seam<br/>/edit-flap" --> C
-    D -- không --> E["/pack"]
+    D -- no --> E["/pack"]
     E --> F["/qa"]
-    F -- "chưa đạt:<br/>/edit-*" --> E
-    F -- đạt --> G["/export-pattern"]
+    F -- "fails:<br/>/edit-*" --> E
+    F -- passes --> G["/export-pattern"]
 ```
 
-| Lệnh | Việc làm | Sản phẩm chính |
+| Command | What it does | Main products |
 |---|---|---|
-| `/new-model <ten> <file>` | Tạo project, chép file 3D vào `input/` (khoá chỉ đọc) | `state.json` |
-| `/prep <ten>` | Chuẩn hoá lưới, đánh giá độ phức tạp | `work/normalized.obj`, `mesh_report.json`, `preview_3d.png` |
-| `/unfold <ten> [--height MM]` | Trải phẳng thành mảnh 2D (mm), tai dán, đường gập | `work/unfold.json`, `unfold_preview.png` |
-| `/edit-seam`, `/edit-flap` | Cắt/nối cạnh, lật/ẩn/hiện tai dán | cập nhật `state.json` |
-| `/pack <ten> [--paper A4\|Letter]` | Xếp mảnh lên trang | `work/layout.json`, `page_NN.png` |
-| `/edit-layout <ten> <I…>` | Khoá trang, xoay, dời một mảnh | cập nhật `state.json` |
-| `/qa <ten>` | Kiểm tra bản in, đề xuất lệnh sửa | danh sách lỗi theo ID |
-| `/export-pattern <ten>` | Xuất bản in và hướng dẫn lắp ráp | `output/pattern.pdf`, `pattern.svg`, `pattern_pNN.svg`, `assembly_guide.md` |
-| `/model-status <ten>` | Tóm tắt tình trạng và bước tiếp theo | |
+| `/new-model <name> <file>` | Create a project, copy the 3D file into `input/` (read-only) | `state.json` |
+| `/prep <name>` | Normalize the mesh, rate its complexity | `work/normalized.obj`, `mesh_report.json`, `preview_3d.png` |
+| `/unfold <name> [--height MM]` | Unfold into 2D pieces (mm), glue flaps, fold lines | `work/unfold.json`, `unfold_preview.png` |
+| `/edit-seam`, `/edit-flap` | Cut/join edges, flip/hide/show flaps | updates `state.json` |
+| `/pack <name> [--paper A4\|Letter]` | Lay the pieces out on pages | `work/layout.json`, `page_NN.png` |
+| `/edit-layout <name> <I…>` | Lock the page, rotate or move one piece | updates `state.json` |
+| `/qa <name>` | Check the printout, propose fix commands | list of problems by ID |
+| `/export-pattern <name>` | Export the pattern and the assembly guide | `output/pattern.pdf`, `pattern.svg`, `pattern_pNN.svg`, `assembly_guide.md` |
+| `/model-status <name>` | Summarize the state and the next step | |
 
-Chi tiết từng lệnh, cách đọc kết quả và xử lý lỗi thường gặp: [docs/WORKFLOW.md](docs/WORKFLOW.md).
+Details for each command, how to read the results and how to handle common errors: [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
-## Cách hoạt động, tóm tắt
+## How it works, in brief
 
-UNFOLD tách làm hai tầng:
+UNFOLD has two layers:
 
-- **Tầng Python (`scripts/`)** làm toàn bộ hình học. Mỗi script đọc file, ghi file, in đúng một object JSON ra stdout. Kết quả tất định: cùng lưới và cùng thiết lập luôn ra cùng mẫu.
-- **Tầng Claude Code (`.claude/`)** điều phối: lệnh slash, agent chuyên trách (`mesh-inspector`, `unfolder-optimizer`, `print-qa`, `assembly-guide`), skill, quy tắc và hook bảo vệ.
+- **The Python layer (`scripts/`)** does all the geometry. Each script reads files, writes files, and prints exactly one JSON object to stdout. Results are deterministic: the same mesh and the same settings always produce the same pattern.
+- **The Claude Code layer (`.claude/`)** orchestrates: slash commands, specialist agents (`mesh-inspector`, `unfolder-optimizer`, `print-qa`, `assembly-guide`), skills, rules and a protective hook.
 
-Quy tắc cứng: **Claude không bao giờ tự tính hay tự bịa con số** (toạ độ, độ dài, góc gập, vị trí tai dán). Mọi số đến từ script và được kiểm lại bằng `project.py qa`. Ý định của người dùng chỉ thay đổi qua lệnh, lưu trong `state.json`; mọi thứ trong `work/` và `output/` sinh lại được.
+Hard rule: **Claude never computes or invents numbers** (coordinates, lengths, fold angles, flap positions). Every number comes from a script and is re-checked with `project.py qa`. User intent changes only through commands and is stored in `state.json`; everything in `work/` and `output/` can be regenerated.
 
-Kiến trúc chi tiết, luồng dữ liệu và thuật toán: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Detailed architecture, data flow and algorithms: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Cấu trúc thư mục
+## Folder layout
 
 ```
 UNFOLD/
-├── CLAUDE.md               chỉ dẫn cho Claude Code (đọc tự động mỗi phiên)
+├── CLAUDE.md               instructions for Claude Code (read automatically each session)
 ├── docs/
-│   ├── GETTING_STARTED.md  cài đặt và ví dụ đầu tiên
-│   ├── WORKFLOW.md         từng lệnh, đọc kết quả, xử lý lỗi
-│   ├── ARCHITECTURE.md     kiến trúc, luồng dữ liệu, thuật toán
-│   └── CONTRACT.md         hợp đồng giao tiếp giữa các script (nguồn chân lý)
-├── scripts/                Python headless: mesh_prep, unfold, pack_layout, render_preview, export_print, project
+│   ├── GETTING_STARTED.md  installation and first example
+│   ├── WORKFLOW.md         each command, reading results, handling errors
+│   ├── ARCHITECTURE.md     architecture, data flow, algorithms
+│   └── CONTRACT.md         contract between the scripts (source of truth)
+├── scripts/                headless Python: mesh_prep, unfold, pack_layout, render_preview, export_print, project
 ├── .claude/
-│   ├── commands/           lệnh slash /new-model … /model-status
+│   ├── commands/           slash commands /new-model … /model-status
 │   ├── agents/             mesh-inspector, unfolder-optimizer, print-qa, assembly-guide
 │   ├── skills/             mesh-prep, unfold-engine, pack-export, uv-texture-roadmap
-│   ├── rules/              bất biến hình học, chuẩn in, tiết kiệm token
-│   ├── hooks/              guard_input.py: chặn ghi nhầm vào input/
-│   └── settings.json       quyền chạy script, hook
-├── projects/<ten>/         input/ (chỉ đọc), state.json, work/, output/
-├── tests/                  pytest và lưới mẫu
+│   ├── rules/              geometry invariants, print standards, token efficiency
+│   ├── hooks/              guard_input.py: blocks accidental writes to input/
+│   └── settings.json       script permissions, hook
+├── projects/<name>/        input/ (read-only), state.json, work/, output/
+├── tests/                  pytest and sample meshes
 └── requirements.txt
 ```
 
-## Dùng không cần Claude Code
+## Use without Claude Code
 
-Các script chạy độc lập được, hữu ích cho tự động hoá hoặc CI:
+The scripts run on their own, which is useful for automation or CI:
 
 ```bash
 .venv/bin/python scripts/project.py new demo tests/fixtures/house.obj
@@ -128,14 +128,14 @@ Các script chạy độc lập được, hữu ích cho tự động hoá hoặ
 .venv/bin/python scripts/export_print.py demo
 ```
 
-Đổi thư mục chứa project bằng biến môi trường `UNFOLD_PROJECTS_DIR`.
+Change the folder that holds the projects with the environment variable `UNFOLD_PROJECTS_DIR`.
 
-## Giới hạn hiện tại
+## Current limitations
 
-- Bản in chỉ có đường nét, chưa in hoạ tiết/texture. Thiết kế cho giai đoạn 2 nằm ở [`.claude/skills/uv-texture-roadmap/`](.claude/skills/uv-texture-roadmap/SKILL.md), chưa có code.
-- Lưới quá nhiều mặt (mức `too_many`) nên giảm mặt trước: `--decimate N` cần Blender, hoặc tự giảm trong phần mềm 3D.
-- Lời nhắn của script và câu trả lời của Claude bằng tiếng Việt.
+- The printout has line work only, with no pictures or textures. The phase 2 design is in [`.claude/skills/uv-texture-roadmap/`](.claude/skills/uv-texture-roadmap/SKILL.md); there is no code yet.
+- Meshes with too many faces (level `too_many`) should be reduced first: `--decimate N` needs Blender, or reduce the faces in your 3D software.
+- Script messages and Claude's replies are in English.
 
-## Đóng góp
+## Contributing
 
-Xem [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).

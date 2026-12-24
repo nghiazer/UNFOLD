@@ -1,32 +1,32 @@
 ---
 name: unfold-engine
-description: Trải phẳng lưới đã chuẩn hoá thành mảnh 2D bằng mm với scripts/unfold.py; giải thích unfold.json, cạnh fold/seam/boundary, cặp mép, tai dán, overrides và mã lỗi JOIN_*. Dùng khi /unfold, /edit-seam, /edit-flap.
+description: Unfolds a normalised mesh into 2D pieces in mm with scripts/unfold.py; explains unfold.json, fold/seam/boundary edges, seam pairs, glue flaps, overrides and the JOIN_* error codes. Use on /unfold, /edit-seam, /edit-flap.
 ---
 
 # unfold-engine
 
-Lệnh: `.venv/bin/python scripts/unfold.py <ten> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--paper A4|Letter] [--margin MM] [--seams auto|uv|material] [--reset]`
-Cờ được lưu vào `settings` trong `state.json`. Mặc định: height 150, flap 5, fold-threshold 3, seams auto.
+Command: `.venv/bin/python scripts/unfold.py <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--paper A4|Letter] [--margin MM] [--seams auto|uv|material] [--reset]`
+Flags are saved to `settings` in `state.json`. Defaults: height 150, flap 5, fold-threshold 3, seams auto.
 
-Nguồn đường cắt (`--seams`, lưu thành `settings.seam_source`; hợp đồng mục 6a):
-- `auto`: tự chọn đường cắt (ít mảnh nhất, có thể dài ngoằn ngoèo).
-- `uv`: cắt theo đường nối UV và ranh giới vật liệu của mô hình gốc, như người làm papercraft tay: mảnh gọn, dễ nhận ra, nhưng thường nhiều mảnh hơn. Mảnh UV quá nhỏ (< 3 mặt hoặc < 150 mm²) được nhập vào mảnh kề (ưu tiên qua đường nối UV, mép dài và phẳng; giữ ranh giới vật liệu khi có thể). Mảnh UV vẫn có thể bị cắt thêm nếu tự chồng lấn hoặc quá khổ giấy.
-- `material`: chỉ cắt theo ranh giới vật liệu. Chỉ có một vật liệu thì cảnh báo `NO_SOURCE_SEAMS` và cho kết quả như `auto`.
-- Cần `work/uv_source.json` (file gốc có UV, không `--decimate`); thiếu thì lỗi `NO_UV`, state không đổi: dùng `--seams auto`.
-- Stdout có `seam_source`, `charts` (`source` = số mảnh UV, `merged` = sau khi nhập mảnh nhỏ, `released_seams`), `source_cuts`.
+Cut source (`--seams`, stored as `settings.seam_source`; contract section 6a):
+- `auto`: automatic cuts (fewest pieces, possibly long and winding).
+- `uv`: cut along the source model's UV seams and material boundaries, like a hand papercraft maker: tidy, recognisable pieces, but usually more of them. UV charts that are too small (< 3 faces or < 150 mm²) are merged into a neighbour (preferring across a UV seam, long and flat edge; keeping material boundaries when possible). A UV chart can still be cut further if it self-overlaps or exceeds the paper size.
+- `material`: cut only along material boundaries. With a single material the warning `NO_SOURCE_SEAMS` is raised and the result equals `auto`.
+- Needs `work/uv_source.json` (source file has UVs, no `--decimate`); otherwise error `NO_UV`, state unchanged: use `--seams auto`.
+- Stdout has `seam_source`, `charts` (`source` = UV chart count, `merged` = after merging small ones, `released_seams`), `source_cuts`.
 
-Đầu ra `work/unfold.json` (cấu trúc đầy đủ: `docs/CONTRACT.md` mục 6; tra cứu qua `project.py show <ten> <ID…|pairs|islands|folds>`, không đọc thẳng file):
-- `islands[]`: `id` (`I1` lớn nhất), `faces`, `area_mm2`, `bbox`, `outline`, `triangles` (không đọc).
-- `edges[]`: `kind` = `fold` (nối trong 2D) | `seam` (cắt, có cặp) | `boundary` (cắt, không cặp); `fold` = mountain|valley|flat; `visible`; `angle_deg`; `cut_reason` = tree|overlap|page_size|force_cut|non_manifold|uv_seam|material.
-- `pairs[]`: `id` (`P001`, không tái dùng), `edge`, `fold`, `sides[]` (hai phía), `flap` (đúng một: `island`, `hidden`, `flipped`, `overlaps`).
+Output `work/unfold.json` (full structure: `docs/CONTRACT.md` section 6; look things up via `project.py show <name> <ID…|pairs|islands|folds>`, do not read the file directly):
+- `islands[]`: `id` (`I1` largest), `faces`, `area_mm2`, `bbox`, `outline`, `triangles` (do not read).
+- `edges[]`: `kind` = `fold` (joined in 2D) | `seam` (cut, has a pair) | `boundary` (cut, no pair); `fold` = mountain|valley|flat; `visible`; `angle_deg`; `cut_reason` = tree|overlap|page_size|force_cut|non_manifold|uv_seam|material.
+- `pairs[]`: `id` (`P001`, never reused), `edge`, `fold`, `sides[]` (two sides), `flap` (exactly one: `island`, `hidden`, `flipped`, `overlaps`).
 - `stats`: `islands`, `seam_pairs`, `folds`, `max_edge_error_mm`, `cut_length_mm`, `overlap_cuts`, `strategy`.
 
-Overrides trong `state.json` (chỉ đổi qua `project.py`): `edges` (`force_cut`/`force_join`), `flaps` (`flip_side`, `hidden`, khoá theo edge ID), `islands` (khoá vị trí theo tập mặt).
+Overrides in `state.json` (change only via `project.py`): `edges` (`force_cut`/`force_join`), `flaps` (`flip_side`, `hidden`, keyed by edge ID), `islands` (position locks keyed by face set).
 
-Thay đổi người dùng:
-- `project.py seam <ten> cut|join|auto <edge_id>` (nhận cả pair ID). `join` bị từ chối với `JOIN_OVERLAP` (details: cạnh, các cặp mặt chồng), `JOIN_CYCLE`, `JOIN_TOO_LARGE`, `JOIN_INVALID`; khi lỗi thì state nguyên vẹn.
-- `project.py flap <ten> flip|hide|show <pair_id>`.
-- Lỗi khác: `NO_UV` (không có dữ liệu UV/vật liệu cho `--seams uv|material`: dùng `--seams auto`), `NOT_PREPARED` (chạy `/prep`), `FACE_TOO_LARGE` (details `max_height_mm`: giảm `--height`), `MESH_CHANGED` (cần `--reset`).
-- Cảnh báo hay gặp: `FLAP_OVERLAP`, `FLAP_AUTO_HIDDEN` (mép ngắn ≤ 10 mm không còn chỗ cho tai dán ở cả hai phía: unfold tự ẩn, `flap.auto_hidden: true`; dán mép kề mép, hoặc `/edit-flap <ten> show <pair>` nếu vẫn muốn tai dán), `LOCK_STALE`.
+User changes:
+- `project.py seam <name> cut|join|auto <edge_id>` (pair IDs accepted too). `join` is rejected with `JOIN_OVERLAP` (details: edge, overlapping face pairs), `JOIN_CYCLE`, `JOIN_TOO_LARGE`, `JOIN_INVALID`; on error the state is intact.
+- `project.py flap <name> flip|hide|show <pair_id>`.
+- Other errors: `NO_UV` (no UV/material data for `--seams uv|material`: use `--seams auto`), `NOT_PREPARED` (run `/prep`), `FACE_TOO_LARGE` (details `max_height_mm`: reduce `--height`), `MESH_CHANGED` (needs `--reset`).
+- Common warnings: `FLAP_OVERLAP`, `FLAP_AUTO_HIDDEN` (short edge ≤ 10 mm with no room for a glue flap on either side: unfold hides it automatically, `flap.auto_hidden: true`; glue the edges edge-to-edge, or `/edit-flap <name> show <pair>` if you still want the flap), `LOCK_STALE`.
 
-Sau `seam`/`flap`, nếu đã có `layout.json` thì pack và preview tự chạy lại. Xem kết quả ở `work/unfold_preview.png` (150 dpi, có ID cạnh/cặp/mảnh).
+After `seam`/`flap`, if `layout.json` exists, pack and preview re-run automatically. Check the result in `work/unfold_preview.png` (150 dpi, with edge/pair/piece IDs).

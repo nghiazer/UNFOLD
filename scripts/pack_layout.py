@@ -110,10 +110,10 @@ def _number(value, what: str, *, minimum: float = 0.0) -> float:
     except (TypeError, ValueError):
         v = math.nan
     if isinstance(value, bool) or not math.isfinite(v):
-        raise UnfoldError("BAD_SETTING", f"Giá trị {what} không hợp lệ: {value!r}.", {"setting": what})
+        raise UnfoldError("BAD_SETTING", f"Invalid {what} value: {value!r}.", {"setting": what})
     if v < minimum:
         raise UnfoldError(
-            "BAD_SETTING", f"{what} không được âm (nhận {v:g}).", {"setting": what, "value": v},
+            "BAD_SETTING", f"{what} must not be negative (got {v:g}).", {"setting": what, "value": v},
         )
     return v
 
@@ -216,7 +216,7 @@ def _load_items(unfold: dict) -> list[Item]:
         rings = [np.asarray(t["points"], dtype=float).reshape(-1, 2) for t in isl.get("triangles") or []]
         rings += flaps.get(isl["id"], [])
         if not rings:
-            raise UnfoldError("ISLAND_EMPTY", f"Đảo {isl['id']} không có hình học.", {"island": isl["id"]})
+            raise UnfoldError("ISLAND_EMPTY", f"Island {isl['id']} has no geometry.", {"island": isl["id"]})
         pts = np.vstack(rings)
         polys = [shapely.Polygon(r) for r in rings]
         item = Item(k, isl["id"], frozenset(int(f) for f in isl.get("faces") or []), pts, polys)
@@ -614,19 +614,19 @@ def _read_locks(state: dict, items: list[Item]):
     for k, lk in enumerate(state.get("overrides", {}).get("islands") or []):
         def stale(why: str, **extra):
             warnings.append(warn(
-                "LOCK_STALE", f"Khoá đảo #{k + 1} không dùng được ({why}); giữ nguyên trong state.json, bỏ qua khi xếp.",
+                "LOCK_STALE", f"Island lock #{k + 1} is unusable ({why}); kept in state.json, ignored when packing.",
                 lock=k + 1, **extra))
         if not isinstance(lk, dict):
-            stale("không phải đối tượng")
+            stale("not an object")
             continue
         try:
             fs = frozenset(int(f) for f in lk["faces"])
         except (KeyError, TypeError, ValueError):
-            stale("thiếu danh sách mặt")
+            stale("missing face list")
             continue
         it = by_faces.get(fs)
         if it is None:
-            stale("không có đảo nào gồm đúng các mặt này (cắt/nối cạnh đã đổi đảo?)", faces=len(fs))
+            stale("no island consists of exactly these faces (did a cut/join change the islands?)", faces=len(fs))
             continue
         try:
             page = lk.get("page", 1)
@@ -642,10 +642,10 @@ def _read_locks(state: dict, items: list[Item]):
             if isinstance(lk["x"], bool) or isinstance(lk["y"], bool) or not all(map(math.isfinite, (x, y, rot))):
                 raise ValueError
         except (KeyError, TypeError, ValueError):
-            stale(f"trang/toạ độ/góc xoay không hợp lệ (trang 1–{MAX_PAGE})", island=it.id)
+            stale(f"invalid page/coordinates/rotation (pages 1–{MAX_PAGE})", island=it.id)
             continue
         if it.index in matched:
-            stale("trùng khoá với một khoá khác cho cùng đảo", island=it.id)
+            stale("duplicates another lock for the same island", island=it.id)
             continue
         matched[it.index] = {"page": int(page), "x": x, "y": y, "rotation": rot % 360.0}
     return matched, warnings
@@ -754,9 +754,9 @@ def build_layout(unfold: dict, state: dict, unfold_hash: str, paper: str, margin
         p = placed[it.index]
         if (p["x"] < mx0 - MARGIN_TOL_MM or p["y"] < my0 - MARGIN_TOL_MM
                 or p["x"] + p["w"] > mx1 + MARGIN_TOL_MM or p["y"] + p["h"] > my1 + MARGIN_TOL_MM):
-            who = "đã khoá" if p["locked"] else "(không vừa trang ở mọi góc xoay)"
+            who = "is locked and" if p["locked"] else "does not fit the page at any rotation and"
             warnings.append(warn(
-                "OUT_OF_MARGIN", f"Đảo {it.id} {who} nằm ngoài vùng in (lề {margin:g} mm) trên trang {p['page']}.",
+                "OUT_OF_MARGIN", f"Island {it.id} {who} lies outside the printable area (margin {margin:g} mm) on page {p['page']}.",
                 island=it.id, page=p["page"]))
     by_page: dict[int, list[int]] = {}
     for it in items:
@@ -777,7 +777,7 @@ def build_layout(unfold: dict, state: dict, unfold_hash: str, paper: str, margin
                 if area > EPS_AREA_MM2:
                     warnings.append(warn(
                         "ISLAND_OVERLAP",
-                        f"Đảo {items[i].id} và {items[j].id} chồng nhau {area:.2f} mm² trên trang {page}.",
+                        f"Islands {items[i].id} and {items[j].id} overlap by {area:.2f} mm² on page {page}.",
                         island=items[i].id, other=items[j].id, page=page, area_mm2=round(area, 4)))
     strip = shapely.box(mx0, my0, mx1, y0)           # furniture strip: ruler, page label, legend
     for it in items:
@@ -787,14 +787,14 @@ def build_layout(unfold: dict, state: dict, unfold_hash: str, paper: str, margin
             if area > EPS_AREA_MM2:
                 warnings.append(warn(
                     "ON_FURNITURE",
-                    f"Đảo {it.id} đã khoá đè lên dải thước/nhãn ở đáy trang {p['page']} ({area:.1f} mm²); "
-                    "có thể che thước 50 mm.", island=it.id, page=p["page"], area_mm2=round(area, 4)))
+                    f"Locked island {it.id} covers the ruler/label strip at the bottom of page {p['page']} ({area:.1f} mm²); "
+                    "it may hide the 50 mm ruler.", island=it.id, page=p["page"], area_mm2=round(area, 4)))
     empty = [n for n in range(1, n_pages + 1) if n not in by_page]
     if empty:
         warnings.append(warn(
             "EMPTY_PAGE",
-            "Trang " + ", ".join(map(str, empty)) + " trống (khoá đảo ở trang xa hơn số trang cần). "
-            "Dùng project.py island … --page để dời, hoặc bỏ qua khi in.", pages=empty))
+            "Empty page(s): " + ", ".join(map(str, empty)) + " (an island lock sits on a page beyond those needed). "
+            "Use project.py island … --page to move it, or skip it when printing.", pages=empty))
 
     page_area = pw * ph
     pages_out = []
@@ -880,21 +880,21 @@ def run(name: str, state: dict | None = None, *, height=None, paper=None, margin
     if x1 - x0 <= 0 or y1 - y0 <= 0:
         raise UnfoldError(
             "BAD_SETTING",
-            f"Lề {margin_v:g} mm quá lớn: khổ {st['paper']} ({W:g}×{H:g} mm) không còn vùng in "
-            f"(còn {x1 - x0:g}×{y1 - y0:g} mm sau khi trừ lề và dải {common.FURNITURE_MM:g} mm ở đáy).",
+            f"Margin {margin_v:g} mm is too large: paper {st['paper']} ({W:g}×{H:g} mm) leaves no printable area "
+            f"({x1 - x0:g}×{y1 - y0:g} mm left after the margin and the {common.FURNITURE_MM:g} mm strip at the bottom).",
             {"setting": "margin_mm", "margin_mm": margin_v, "printable_mm": [x1 - x0, y1 - y0]},
         )
 
     if not paths.normalized.exists():
-        raise UnfoldError("NOT_PREPARED", "Chưa có work/normalized.obj; hãy chạy mesh_prep trước.",
+        raise UnfoldError("NOT_PREPARED", "work/normalized.obj is missing; run mesh_prep first.",
                           {"path": str(paths.normalized)})
     if not paths.unfold.exists():
-        raise UnfoldError("NOT_UNFOLDED", "Chưa có work/unfold.json; hãy chạy unfold trước.", {"path": str(paths.unfold)})
+        raise UnfoldError("NOT_UNFOLDED", "work/unfold.json is missing; run unfold first.", {"path": str(paths.unfold)})
     mesh_hash = common.file_hash(paths.normalized)
     unfold = common.read_json(paths.unfold)
     if unfold.get("mesh_hash") != mesh_hash:
         raise UnfoldError(
-            "NOT_UNFOLDED", "work/unfold.json đã cũ so với normalized.obj; hãy chạy lại unfold.",
+            "NOT_UNFOLDED", "work/unfold.json is older than normalized.obj; re-run unfold.",
             {"unfold_mesh_hash": unfold.get("mesh_hash"), "mesh_hash": mesh_hash},
         )
 

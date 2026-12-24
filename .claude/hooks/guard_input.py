@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""PreToolUse hook: bảo vệ file gốc trong projects/<tên>/input/.
+"""PreToolUse hook: protect original files in projects/<name>/input/.
 
-LƯU Ý: đây là lớp chắn chống tai nạn, KHÔNG phải sandbox. Nó đọc lệnh Bash bằng
-một bộ tách từ đơn giản và có thể bị qua mặt (biến shell, script tự sinh lệnh,
-`for f in ...; do rm "$f"`, `ls input | xargs rm`, python/node ghi file từ code...).
-Mục tiêu là chặn các thao tác nhầm lẫn thường gặp, không chống người cố tình.
+NOTE: this is a guard against accidents, NOT a sandbox. It reads Bash commands with
+a simple tokenizer and can be bypassed (shell variables, scripts that generate commands,
+`for f in ...; do rm "$f"`, `ls input | xargs rm`, python/node writing files from code...).
+The goal is to stop common mistakes, not to stop someone doing it on purpose.
 
-Giao thức: đọc JSON hook từ stdin (tool_name, tool_input, cwd).
-  - exit 2 + lý do ngắn (tiếng Việt) trên stderr  -> chặn
-  - exit 0 im lặng                                -> cho qua
-  - JSON hỏng / lỗi nội bộ                        -> exit 0 kèm ghi chú stderr
-    (để không làm hỏng cả phiên làm việc; exit 2 chỉ dành cho chặn thật)
+Protocol: read the hook JSON from stdin (tool_name, tool_input, cwd).
+  - exit 2 + a short reason (English) on stderr  -> block
+  - exit 0, silent                               -> allow
+  - broken JSON / internal error                 -> exit 0 with a note on stderr
+    (so a bug never breaks the whole session; exit 2 is reserved for real blocks)
 
-Chỉ dùng thư viện chuẩn, tương thích Python 3.9 (chạy được trước khi có .venv).
-Gốc dự án lấy từ $CLAUDE_PROJECT_DIR, mặc định là thư mục cha của .claude/.
-$UNFOLD_PROJECTS_DIR (nếu có) được coi là thêm một thư mục projects.
+Standard library only, Python 3.9 compatible (it runs before .venv exists).
+The project root comes from $CLAUDE_PROJECT_DIR, defaulting to the parent of .claude/.
+$UNFOLD_PROJECTS_DIR (if set) is treated as an additional projects folder.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ import sys
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 # ----------------------------------------------------------------------------
-# Phân loại đường dẫn
+# Path classification
 # ----------------------------------------------------------------------------
 
 _GLOB_CHARS = "*?["
@@ -38,7 +38,7 @@ def _split(path):
 
 
 def _match(pat, comp):
-    """pat (có thể chứa glob) khớp với thành phần comp (đã lowercase)?"""
+    """Does pat (may contain a glob) match the path component comp (already lowercased)?"""
     if pat == comp:
         return True
     if any(ch in pat for ch in _GLOB_CHARS):
@@ -60,16 +60,16 @@ class Ctx(object):
 
 
 def classify_abs(abs_path, ctx):
-    """'input' nếu nằm trong projects/<x>/input (kể cả chính nó),
-    'ancestor' nếu là projects, projects/<x> hoặc thư mục cha của chúng,
-    None nếu không liên quan. Xét cả dạng chưa và đã giải symlink."""
+    """'input' if inside projects/<x>/input (or it is that folder),
+    'ancestor' if it is projects, projects/<x> or a parent of those,
+    None if unrelated. Both the raw and the symlink-resolved forms are checked."""
     result = None
     for cand in {os.path.normpath(abs_path), os.path.realpath(abs_path)}:
         pparts = _split(cand)
         for dparts in ctx.dirs:
             n = len(dparts)
             if len(pparts) < n:
-                # p là thư mục cha của projects/ (vd. gốc repo, "/")
+                # p is a parent of projects/ (e.g. the repo root, "/")
                 if all(_match(pparts[i], dparts[i]) for i in range(len(pparts))):
                     result = result or "ancestor"
                 continue
@@ -106,7 +106,7 @@ def classify(word, cwd, ctx):
     w = expand(word, cwd, ctx)
     if not w:
         return None
-    if "$" in w or "`" in w:  # biến chưa giải được: đoán theo chữ
+    if "$" in w or "`" in w:  # unresolved variable: guess from the text
         if re.search(r"projects/[^/]*/input(/|$)", w, re.I):
             return "input"
         return None
@@ -121,7 +121,7 @@ def resolve(word, cwd, ctx):
 
 
 # ----------------------------------------------------------------------------
-# Tách lệnh shell (đủ dùng, có nhớ dấu nháy)
+# Shell command splitting (good enough, quote-aware)
 # ----------------------------------------------------------------------------
 
 
@@ -130,7 +130,7 @@ class ParseError(Exception):
 
 
 def _read_subst(s, i):
-    """s[i] ngay sau '(' của $( hoặc <( ; trả về (nội dung, vị trí sau ')')."""
+    """s[i] is right after the '(' of $( or <( ; returns (content, position after ')')."""
     depth = 1
     j = i
     n = len(s)
@@ -163,12 +163,12 @@ def _read_subst(s, i):
 
 def lex(s):
     """-> (tokens, subs). tokens: ('word', text) | ('sep', op) | ('open',) |
-    ('close',) | ['redir', op, heredoc_body]. subs: nội dung $(...) / `...`."""
+    ('close',) | ['redir', op, heredoc_body]. subs: contents of $(...) / `...`."""
     toks = []
     subs = []
     buf = []
     st = {"has": False, "quoted": False, "expect_delim": None}
-    pending = []  # heredoc chờ thân: (delim, strip_tabs, index)
+    pending = []  # heredocs waiting for their body: (delim, strip_tabs, index)
     n = len(s)
     i = 0
 
@@ -257,7 +257,7 @@ def lex(s):
             flush()
             toks.append(("sep", "\n"))
             i += 1
-            while pending:  # đọc thân heredoc
+            while pending:  # read the heredoc body
                 delim, strip, idx = pending.pop(0)
                 body = []
                 while i < n:
@@ -291,13 +291,13 @@ def lex(s):
                 toks.append(("sep", c))
                 i += 1
         elif c in "<>&":
-            # chuyển hướng; "2>" có thể dính liền số fd phía trước
+            # redirection; "2>" may be glued to the fd number before it
             if st["has"] and not st["quoted"] and "".join(buf).isdigit():
                 del buf[:]
                 st["has"] = False
             else:
                 flush()
-            if c == "&":  # &> hoặc &>>
+            if c == "&":  # &> or &>>
                 op = "&>>" if s.startswith("&>>", i) else "&>"
             elif c == ">":
                 op = next(o for o in (">>", ">|", ">&", ">") if s.startswith(o, i))
@@ -319,7 +319,7 @@ _WRITE_REDIRS = (">", ">>", ">|", "&>", "&>>", "<>")
 
 
 def build(toks):
-    """-> list các ('cmd', {'words','writes','heredocs'}) | ('open',) | ('close',)."""
+    """-> list of ('cmd', {'words','writes','heredocs'}) | ('open',) | ('close',)."""
     items = []
     cur = {"words": [], "writes": [], "heredocs": []}
     pend = None
@@ -355,7 +355,7 @@ def build(toks):
 
 
 # ----------------------------------------------------------------------------
-# Phân tích từng lệnh
+# Per-command analysis
 # ----------------------------------------------------------------------------
 
 ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
@@ -392,8 +392,8 @@ CODE_BAD_RE = re.compile(
     r"open\([^)]*,\s*['\"][wax+]|\bmv\b|\brm\b|\bcp\b|>\s*['\"]?projects",
     re.I)
 
-MSG = ("CHẶN: lệnh '{what}' sẽ sửa/xóa file gốc trong projects/<tên>/input/ "
-       "(bản gốc chỉ được đọc). Hãy đọc hoặc sao chép ra work/ hoặc output/ rồi sửa ở đó.")
+MSG = ("BLOCKED: command '{what}' would modify or delete an original file in projects/<name>/input/ "
+       "(originals are read-only). Read it, or copy it to work/ or output/ and edit the copy there.")
 
 
 def _blocked(what):
@@ -433,7 +433,7 @@ def unwrap(words):
                 continue
             break
         if w0 == "timeout" and i < len(words):
-            i += 1  # thời lượng
+            i += 1  # duration
         words = words[i:]
     return words
 
@@ -465,7 +465,7 @@ def _any(words, cwd, ctx, kinds):
 
 
 def _dest_of(args, cwd, ctx):
-    """đích của cp/mv/install...: -t DIR / --target-directory=DIR hoặc đối số cuối."""
+    """Destination of cp/mv/install...: -t DIR / --target-directory=DIR or the last argument."""
     for idx, a in enumerate(args):
         if a == "-t" and idx + 1 < len(args):
             return args[idx + 1], args[:idx] + args[idx + 2:]
@@ -536,10 +536,10 @@ def check_git(args, cwd, ctx):
 
 
 def check_cmd(cmd, cwd, ctx, depth):
-    """-> (lý do chặn hoặc None, cwd mới)."""
+    """-> (block reason or None, new cwd)."""
     for target in cmd["writes"]:
         if classify(target, cwd, ctx) == "input":
-            return _blocked("ghi đè/chuyển hướng (>) vào input"), cwd
+            return _blocked("overwrite/redirect (>) into input"), cwd
     words = unwrap(list(cmd["words"]))
     if not words:
         return None, cwd
@@ -576,7 +576,7 @@ def check_cmd(cmd, cwd, ctx, depth):
             return _blocked("install -d"), cwd
         dest, rest = _dest_of(args, cwd, ctx)
         if verb == "ln" and dest is not None and not rest and not any(a == "-t" for a in args):
-            dest = "."  # ln TARGET: tạo link trong thư mục hiện tại
+            dest = "."  # ln TARGET: creates the link in the current directory
         if dest is not None and classify(dest, cwd, ctx) == "input":
             return _blocked(verb), cwd
     elif verb in ("sed", "gsed"):
@@ -630,7 +630,7 @@ def check_cmd(cmd, cwd, ctx, depth):
                 return _blocked(base + " -i"), cwd
         for c in codes:
             if _code_hit(c):
-                return _blocked(base + " (code ghi/xóa file)"), cwd
+                return _blocked(base + " (code writes/deletes files)"), cwd
     return None, cwd
 
 
@@ -643,12 +643,12 @@ _FALLBACK_RM_DIR = re.compile(
 
 
 def fallback(command):
-    """Không tách được lệnh (vd. thiếu dấu nháy): chỉ chặn khi có đường dẫn input
-    đứng cạnh động từ phá hoại."""
+    """The command could not be split (e.g. a missing quote): block only when an input
+    path sits next to a destructive verb."""
     if _FALLBACK_RM_DIR.search(command):
-        return _blocked("lệnh không phân tích được")
+        return _blocked("command could not be parsed")
     if _FALLBACK_PATH.search(command) and _FALLBACK_VERB.search(command):
-        return _blocked("lệnh không phân tích được")
+        return _blocked("command could not be parsed")
     return None
 
 
@@ -679,7 +679,7 @@ def analyze(command, cwd, ctx, depth=0):
 
 
 # ----------------------------------------------------------------------------
-# Điểm vào
+# Entry point
 # ----------------------------------------------------------------------------
 
 
@@ -709,8 +709,8 @@ def check(data):
         return None
     full = path if os.path.isabs(path) else os.path.join(cwd, path)
     if classify_abs(os.path.normpath(full), ctx) == "input":
-        return ("CHẶN: không được sửa file gốc trong projects/<tên>/input/ "
-                "(chỉ đọc). Hãy làm việc trên bản trong work/ hoặc output/.")
+        return ("BLOCKED: do not modify original files in projects/<name>/input/ "
+                "(read-only). Work on the copy in work/ or output/ instead.")
     return None
 
 
@@ -724,15 +724,15 @@ def main():
         raw = sys.stdin.buffer.read().decode("utf-8", "replace")
         data = json.loads(raw)
     except ValueError:
-        _err("guard_input: stdin không phải JSON hợp lệ, bỏ qua (cho phép).")
+        _err("guard_input: stdin is not valid JSON, ignored (allowed).")
         return 0
     if not isinstance(data, dict):
-        _err("guard_input: JSON không đúng dạng, bỏ qua (cho phép).")
+        _err("guard_input: JSON has the wrong shape, ignored (allowed).")
         return 0
     try:
         reason = check(data)
-    except Exception as exc:  # không để lỗi nội bộ làm hỏng phiên
-        _err("guard_input: lỗi nội bộ (%s: %s), bỏ qua (cho phép)." % (type(exc).__name__, exc))
+    except Exception as exc:  # never let an internal error break the session
+        _err("guard_input: internal error (%s: %s), ignored (allowed)." % (type(exc).__name__, exc))
         return 0
     if reason:
         _err(reason)

@@ -170,14 +170,14 @@ def get_paths(name: str, must_exist: bool = True) -> ProjectPaths:
     if not isinstance(name, str) or not NAME_RE.match(name):
         raise UnfoldError(
             "BAD_NAME",
-            f"Tên project không hợp lệ: {name!r} (chỉ gồm chữ, số, '_' hoặc '-', tối đa 64 ký tự, bắt đầu bằng chữ hoặc số).",
+            f"Invalid project name: {name!r} (letters, digits, '_' or '-' only, at most 64 characters, starting with a letter or digit).",
             {"name": name},
         )
     paths = _build_paths(name, projects_dir() / name)
     if must_exist and not paths.root.is_dir():
         raise UnfoldError(
             "PROJECT_NOT_FOUND",
-            f"Không tìm thấy project '{name}'.",
+            f"Project '{name}' not found.",
             {"name": name, "path": str(paths.root)},
         )
     return paths
@@ -231,11 +231,11 @@ def read_json(path: Path | str) -> Any:
     try:
         raw = p.read_bytes()
     except FileNotFoundError:
-        raise UnfoldError("FILE_MISSING", f"Không tìm thấy file {p.name}.", {"path": str(p)}) from None
+        raise UnfoldError("FILE_MISSING", f"File {p.name} not found.", {"path": str(p)}) from None
     try:
         return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise UnfoldError("JSON_INVALID", f"File {p.name} không phải JSON hợp lệ: {exc}", {"path": str(p)}) from None
+        raise UnfoldError("JSON_INVALID", f"File {p.name} is not valid JSON: {exc}", {"path": str(p)}) from None
 
 
 def file_hash(path: Path | str) -> str:
@@ -289,7 +289,7 @@ def load_state(paths: ProjectPaths) -> dict:
     def corrupt(why: str) -> UnfoldError:
         return UnfoldError(
             "STATE_CORRUPT",
-            f"state.json bị hỏng ({why}). File được giữ nguyên; hãy sửa tay hoặc khôi phục bản sao.",
+            f"state.json is corrupted ({why}). The file was left untouched; fix it by hand or restore a backup.",
             {"path": str(paths.state), "reason": why},
         )
 
@@ -374,7 +374,7 @@ def normalize_id(ident: str) -> str:
     """'e12' -> 'E012', 'p3#2' -> 'P003#2', 'i2' -> 'I2'.  Raises BAD_ID."""
     m = _ID_RE.match(str(ident).strip())
     if not m:
-        raise UnfoldError("BAD_ID", f"ID không hợp lệ: {ident!r} (ví dụ E012, P003, I1).", {"id": ident})
+        raise UnfoldError("BAD_ID", f"Invalid ID: {ident!r} (for example E012, P003, I1).", {"id": ident})
     kind = m.group(1).upper()
     num = int(m.group(2))
     text = kind + (f"{num:03d}" if kind in "EP" else str(num))
@@ -396,7 +396,7 @@ def resolve_registry_key(state: dict, ident: str) -> str:
         base, _, suffix = nid.partition("#")
         hits = [k for k, v in reg.items() if str(v).upper() == base]
         if not hits:
-            raise UnfoldError("UNKNOWN_ID", f"Không có cặp đường dán {nid} trong project.", {"id": nid})
+            raise UnfoldError("UNKNOWN_ID", f"Glue pair {nid} does not exist in the project.", {"id": nid})
         return hits[0]
     if nid.startswith("E"):
         if nid in reg:
@@ -406,11 +406,11 @@ def resolve_registry_key(state: dict, ident: str) -> str:
             return multi[0]
         if multi:
             raise UnfoldError(
-                "AMBIGUOUS_ID", f"Cạnh {nid} có nhiều cặp dán; hãy chỉ rõ một trong {', '.join(multi)}.",
+                "AMBIGUOUS_ID", f"Edge {nid} has several glue pairs; name one of {', '.join(multi)}.",
                 {"id": nid, "candidates": multi},
             )
-        raise UnfoldError("UNKNOWN_ID", f"Cạnh {nid} chưa từng là đường dán (chưa có pair ID).", {"id": nid})
-    raise UnfoldError("BAD_ID", f"Cần mã cạnh (E…) hoặc cặp (P…), nhận {ident!r}.", {"id": ident})
+        raise UnfoldError("UNKNOWN_ID", f"Edge {nid} has never been a glue seam (no pair ID yet).", {"id": nid})
+    raise UnfoldError("BAD_ID", f"Expected an edge ID (E…) or a pair ID (P…), got {ident!r}.", {"id": ident})
 
 
 def resolve_edge_id(state: dict, ident: str) -> str:
@@ -424,7 +424,7 @@ def resolve_edge_id(state: dict, ident: str) -> str:
         return nid.split("#", 1)[0]
     if nid.startswith("P"):
         return resolve_registry_key(state, nid).split("#", 1)[0]
-    raise UnfoldError("BAD_ID", f"Cần mã cạnh (E…) hoặc cặp (P…), nhận {ident!r}.", {"id": ident})
+    raise UnfoldError("BAD_ID", f"Expected an edge ID (E…) or a pair ID (P…), got {ident!r}.", {"id": ident})
 
 
 # --------------------------------------------------------------------------
@@ -435,7 +435,7 @@ def load_normalized(paths: ProjectPaths) -> tuple[np.ndarray, np.ndarray]:
     """Exact text parse of work/normalized.obj -> (vertices float64 (n,3), faces int64 (m,3), 0-based)."""
     p = paths.normalized
     if not p.exists():
-        raise UnfoldError("NOT_PREPARED", "Chưa có work/normalized.obj; hãy chạy mesh_prep trước.", {"path": str(p)})
+        raise UnfoldError("NOT_PREPARED", "work/normalized.obj is missing; run mesh_prep first.", {"path": str(p)})
     verts: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
     with open(p, "r", encoding="utf-8") as fh:
@@ -456,13 +456,13 @@ def load_normalized(paths: ProjectPaths) -> tuple[np.ndarray, np.ndarray]:
                     faces.append((idx[0], idx[1], idx[2]))
             except (ValueError, IndexError) as exc:
                 raise UnfoldError(
-                    "NORMALIZED_INVALID", f"normalized.obj dòng {lineno} không hợp lệ: {exc}",
+                    "NORMALIZED_INVALID", f"normalized.obj line {lineno} is invalid: {exc}",
                     {"path": str(p), "line": lineno},
                 ) from None
     v = np.array(verts, dtype=np.float64).reshape(-1, 3)
     f = np.array(faces, dtype=np.int64).reshape(-1, 3)
     if f.size and (f.min() < 0 or f.max() >= len(v)):
-        raise UnfoldError("NORMALIZED_INVALID", "normalized.obj có chỉ số đỉnh ngoài phạm vi.", {"path": str(p)})
+        raise UnfoldError("NORMALIZED_INVALID", "normalized.obj has a vertex index out of range.", {"path": str(p)})
     return v, f
 
 
@@ -526,7 +526,7 @@ def paper_size(name: str) -> tuple[float, float]:
             if key.lower() == name.strip().lower():
                 return val
     raise UnfoldError(
-        "BAD_PAPER", f"Khổ giấy không hỗ trợ: {name!r} (chọn {', '.join(PAPER_SIZES)}).",
+        "BAD_PAPER", f"Unsupported paper size: {name!r} (choose {', '.join(PAPER_SIZES)}).",
         {"paper": name, "supported": list(PAPER_SIZES)},
     )
 

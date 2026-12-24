@@ -1,11 +1,11 @@
 ---
-description: "Tóm tắt trạng thái project: cảnh báo, số trang, số mảnh, bước tiếp theo"
-argument-hint: "<ten>"
+description: "Summarise project status: warnings, page count, piece count, next step"
+argument-hint: "<name>"
 allowed-tools: Bash(.venv/bin/python scripts/project.py:*), Bash(.venv/Scripts/python.exe scripts/project.py:*), Read
 ---
 
-Quy ước: gọi Python bằng `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`) từ thư mục gốc repo. Không tự tính số; không sửa `state.json` hay `work/`. Tham số người dùng: $ARGUMENTS. Thiếu tham số bắt buộc thì hỏi lại, không đoán. Nếu stdout có `"ok": false`: báo `error.code` và `error.message`, nêu cách xử lý theo `docs/CONTRACT.md`, dừng.
+Conventions: call Python as `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`) from the repo root. Do not compute numbers yourself; do not edit `state.json` or `work/`. User arguments: $ARGUMENTS. If a required argument is missing, ask; do not guess. If stdout has `"ok": false`: report `error.code` and `error.message`, give the fix per `docs/CONTRACT.md`, and stop.
 
-1. Cần `<ten>`. Chạy `scripts/project.py status <ten>`.
-2. Báo ngắn (dưới 10 dòng): giai đoạn đã đạt, số trang, số mảnh (islands), số cặp (pairs), số override, cảnh báo còn lại (nêu mã và ID), file cũ (stale), và `next_step` đúng như script trả về.
-3. Không mở PNG, không đọc thêm file trừ khi người dùng hỏi sâu.
+1. Requires `<name>`. Run `scripts/project.py status <name>`.
+2. Report briefly (under 10 lines): stage reached, page count, piece (island) count, seam pair count, override count, remaining warnings (code and ID), stale files, and `next_step` exactly as the script returns it.
+3. Do not open PNGs or read more files unless the user asks for detail.

@@ -72,13 +72,13 @@ class RawMesh:
 def _err_unreadable(path: Path, why: str) -> UnfoldError:
     return UnfoldError(
         "MESH_UNREADABLE",
-        f"Không đọc được file 3D '{path.name}': {why}",
+        f"Cannot read 3D file '{path.name}': {why}",
         {"path": str(path), "reason": why},
     )
 
 
 def _err_empty(path: Path, why: str) -> UnfoldError:
-    return UnfoldError("MESH_EMPTY", f"File 3D '{path.name}' rỗng hoặc không có mặt nào ({why}).",
+    return UnfoldError("MESH_EMPTY", f"3D file '{path.name}' is empty or has no faces ({why}).",
                        {"path": str(path), "reason": why})
 
 
@@ -245,14 +245,14 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
                     continue
                 for v_ in vi:
                     if v_ < 0:
-                        raise IndexError("chỉ số đỉnh âm vượt phạm vi")
+                        raise IndexError("negative vertex index out of range")
                 if len(vi) == 3:
                     local = [(0, 1, 2)]
                 else:
                     poly_faces += 1
                     for v_ in vi:
                         if v_ >= nv:
-                            raise IndexError("chỉ số đỉnh chưa được khai báo")
+                            raise IndexError("vertex index not yet declared")
                     local = _triangulate_polygon(np.array([verts[v_] for v_ in vi], dtype=np.float64))
                 for a, b, c in local:
                     tri_v.append((vi[a], vi[b], vi[c]))
@@ -271,22 +271,22 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
                     if cand.is_file():
                         mtl_defs.update(_parse_mtl(cand))
         except (ValueError, IndexError) as exc:
-            raise _err_unreadable(path, f"dòng {lineno} không hợp lệ ({exc})") from None
+            raise _err_unreadable(path, f"line {lineno} is invalid ({exc})") from None
 
     if not tri_v:
-        raise _err_empty(path, "không có mặt f nào" if verts else "không có đỉnh v nào")
+        raise _err_empty(path, "no f faces" if verts else "no v vertices")
     V = np.array(verts, dtype=np.float64).reshape(-1, 3)
     F = np.array(tri_v, dtype=np.int64).reshape(-1, 3)
     if not np.isfinite(V).all():
-        raise _err_unreadable(path, "toạ độ đỉnh có NaN/Inf")
+        raise _err_unreadable(path, "vertex coordinates contain NaN/Inf")
     if F.max() >= len(V):
-        raise _err_unreadable(path, "mặt tham chiếu đỉnh không tồn tại")
+        raise _err_unreadable(path, "a face references a vertex that does not exist")
 
     notes: list[dict] = []
     if poly_faces:
-        notes.append(warn("NGON_TRIANGULATED", f"{poly_faces} mặt đa giác (n>3) đã được chia thành tam giác (cắt tai nếu lõm)."))
+        notes.append(warn("NGON_TRIANGULATED", f"{poly_faces} polygon faces (n>3) were split into triangles (ear clipping if concave)."))
     if short_faces:
-        notes.append(warn("SHORT_FACES_DROPPED", f"Bỏ {short_faces} mặt có ít hơn 3 đỉnh khác nhau."))
+        notes.append(warn("SHORT_FACES_DROPPED", f"Dropped {short_faces} faces with fewer than 3 distinct vertices."))
 
     T = np.array(tri_t, dtype=np.int64).reshape(-1, 3)
     uv_arr = None
@@ -328,7 +328,7 @@ def _import_trimesh():
     try:
         import trimesh  # noqa: PLC0415
     except ImportError as exc:  # pragma: no cover
-        raise UnfoldError("DEPENDENCY_MISSING", f"Thiếu thư viện trimesh: {exc}", {}) from None
+        raise UnfoldError("DEPENDENCY_MISSING", f"The trimesh library is missing: {exc}", {}) from None
     return trimesh
 
 
@@ -376,7 +376,7 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
             for gname in sorted(loaded.geometry):
                 graph_items.append((gname, np.eye(4), loaded.geometry[gname]))
     except Exception as exc:  # noqa: BLE001
-        raise _err_unreadable(path, f"không duyệt được cảnh: {type(exc).__name__}: {exc}") from None
+        raise _err_unreadable(path, f"cannot traverse the scene: {type(exc).__name__}: {exc}") from None
 
     Vs, Fs, UVs, Ms = [], [], [], []
     materials: list[dict] = []
@@ -411,14 +411,14 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
         Ms.append(np.full(len(faces), mi, dtype=np.int64))
         base += len(verts)
     if not Fs:
-        raise _err_empty(path, "không có mesh tam giác nào")
+        raise _err_empty(path, "no triangle mesh")
     V = np.concatenate(Vs)
     F = np.concatenate(Fs)
     if not np.isfinite(V).all():
-        raise _err_unreadable(path, "toạ độ đỉnh có NaN/Inf")
+        raise _err_unreadable(path, "vertex coordinates contain NaN/Inf")
     notes = []
     if mirrored:
-        notes.append(warn("MIRRORED_NODES", f"{mirrored} node có phép biến đổi đối xứng gương; đã đảo chiều mặt tương ứng."))
+        notes.append(warn("MIRRORED_NODES", f"{mirrored} nodes have a mirroring transform; the corresponding faces were flipped."))
     up = "y" if ext in (".glb", ".gltf") else "z"
     return RawMesh(
         V, F, np.concatenate(UVs) if has_uv else None, np.concatenate(Ms), materials,
@@ -431,7 +431,7 @@ def _load_mesh(path: Path, root: Path, up: str) -> RawMesh:
     if ext not in SUPPORTED:
         raise UnfoldError(
             "UNSUPPORTED_FORMAT",
-            f"Định dạng '{ext}' chưa được hỗ trợ (dùng {', '.join(SUPPORTED[:4])}).",
+            f"Format '{ext}' is not supported (use {', '.join(SUPPORTED[:4])}).",
             {"path": str(path), "supported": list(SUPPORTED)},
         )
     try:
@@ -735,7 +735,7 @@ def _clean(V, F, UV, MAT, eps_rel: float) -> Cleaned:
     pts = V[used]
     diag = float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0)))
     if not diag > 0:
-        raise UnfoldError("MESH_DEGENERATE", "Mô hình không có kích thước (mọi đỉnh trùng nhau).", {})
+        raise UnfoldError("MESH_DEGENERATE", "The model has no size (all vertices coincide).", {})
     eps = eps_rel * diag
 
     rep = _weld_clusters(pts, eps)
@@ -765,7 +765,7 @@ def _clean(V, F, UV, MAT, eps_rel: float) -> Cleaned:
     UV3 = UV2[keep] if UV2 is not None else None
     MAT3 = MAT2[keep]
     if len(F3) == 0:
-        raise UnfoldError("MESH_EMPTY", "Sau khi lọc mặt suy biến không còn mặt nào.", {})
+        raise UnfoldError("MESH_EMPTY", "No faces are left after removing degenerate faces.", {})
 
     F4, UV4, MAT4, tj_verts, tj_edges = _split_tjunctions(V, F3, UV3, MAT3, eps)
 
@@ -1065,7 +1065,7 @@ def find_blender(explicit: str | None = None) -> Path:
         if p.is_file():
             return p
         raise UnfoldError(
-            "BLENDER_NOT_FOUND", f"Không tìm thấy Blender tại '{explicit}'.", {"tried": tried},
+            "BLENDER_NOT_FOUND", f"Blender not found at '{explicit}'.", {"tried": tried},
         )
     env = os.environ.get("UNFOLD_BLENDER")
     if env:
@@ -1090,7 +1090,7 @@ def find_blender(explicit: str | None = None) -> Path:
             return Path(cand)
     raise UnfoldError(
         "BLENDER_NOT_FOUND",
-        "Không tìm thấy Blender để giảm số mặt. Cài Blender hoặc chỉ đường dẫn bằng --blender.",
+        "Blender not found for decimation. Install Blender or pass its path with --blender.",
         {"tried": tried},
     )
 
@@ -1109,15 +1109,15 @@ def _blender_decimate(V: np.ndarray, F: np.ndarray, target: int, exe: Path) -> t
             res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  timeout=BLENDER_TIMEOUT_S, cwd=td)
         except subprocess.TimeoutExpired:
-            raise UnfoldError("BLENDER_FAILED", f"Blender chạy quá {BLENDER_TIMEOUT_S}s khi giảm số mặt.",
+            raise UnfoldError("BLENDER_FAILED", f"Blender ran longer than {BLENDER_TIMEOUT_S}s during decimation.",
                               {"blender": str(exe)}) from None
         except OSError as exc:
-            raise UnfoldError("BLENDER_FAILED", f"Không chạy được Blender: {exc}", {"blender": str(exe)}) from None
+            raise UnfoldError("BLENDER_FAILED", f"Cannot run Blender: {exc}", {"blender": str(exe)}) from None
         if res.returncode != 0 or not outp.exists():
             tail = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()[-1200:]
             raise UnfoldError(
                 "BLENDER_FAILED",
-                f"Blender giảm số mặt thất bại (mã thoát {res.returncode}).",
+                f"Blender decimation failed (exit code {res.returncode}).",
                 {"blender": str(exe), "returncode": res.returncode, "output_tail": tail},
             )
         try:
@@ -1125,9 +1125,9 @@ def _blender_decimate(V: np.ndarray, F: np.ndarray, target: int, exe: Path) -> t
             V2 = np.array(out["vertices"], dtype=np.float64).reshape(-1, 3)
             F2 = np.array(out["faces"], dtype=np.int64).reshape(-1, 3)
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
-            raise UnfoldError("BLENDER_FAILED", f"Kết quả Blender không đọc được: {exc}", {"blender": str(exe)}) from None
+            raise UnfoldError("BLENDER_FAILED", f"Cannot read the Blender result: {exc}", {"blender": str(exe)}) from None
         if len(F2) == 0 or not np.isfinite(V2).all():
-            raise UnfoldError("BLENDER_FAILED", "Blender trả về mesh rỗng sau khi giảm số mặt.", {"blender": str(exe)})
+            raise UnfoldError("BLENDER_FAILED", "Blender returned an empty mesh after decimation.", {"blender": str(exe)})
         return V2, F2, {"blender_version": out.get("blender_version"), "blender": str(exe)}
 
 
@@ -1149,11 +1149,11 @@ def _up_axis_suspect(V: np.ndarray, name: str, source_up: str, explicit: bool):
         return None
     flag = "--up z" if source_up == "y" else "--up y"
     src = "Y-up" if source_up == "y" else "Z-up"
-    how = "bạn đã chọn trục này" if explicit else "đây là mặc định theo định dạng file"
-    msg = (f"Mô hình dài theo Y ({y:.4g}) hơn hẳn theo Z ({z:.4g}), có thể đang nằm ngang "
-           f"(file được coi là {src}; {how}). Nếu trục lên thật sự là "
-           f"{'Z của file gốc' if source_up == 'y' else 'Y của file gốc'}, chạy lại: /prep {name} {flag}. "
-           f"Nếu không, bỏ qua cảnh báo; /unfold --height sẽ co theo chiều cao Z hiện tại.")
+    how = "you chose this axis" if explicit else "this is the default for the file format"
+    msg = (f"The model is much longer along Y ({y:.4g}) than along Z ({z:.4g}); it may be lying on its side "
+           f"(the file is treated as {src}; {how}). If the real up axis is "
+           f"{'Z of the source file' if source_up == 'y' else 'Y of the source file'}, re-run: /prep {name} {flag}. "
+           f"Otherwise ignore this warning; /unfold --height will scale to the current Z height.")
     return warn("UP_AXIS_SUSPECT", msg, size=[x, y, z], suggested_flag=flag, up_explicit=explicit, source_up=source_up)
 
 
@@ -1168,13 +1168,13 @@ def _locate_source(paths, state) -> Path:
         if p.is_file():
             return p
     raise UnfoldError(
-        "INPUT_NOT_FOUND", "Không tìm thấy file 3D gốc trong thư mục input của project.",
+        "INPUT_NOT_FOUND", "Source 3D file not found in the project's input folder.",
         {"source_file": rel, "input_dir": str(paths.input)},
     )
 
 
 def _level_message(level: str, groups: int) -> str:
-    return f"Độ phức tạp: {level} ({groups} nhóm mặt không đồng phẳng; khuyến nghị ≤ {RECOMMENDED_MAX_FACES})."
+    return f"Complexity: {level} ({groups} non-coplanar face groups; recommended ≤ {RECOMMENDED_MAX_FACES})."
 
 
 def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_rel: str) -> bool:
@@ -1227,15 +1227,15 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
     except (TypeError, ValueError):
         eps_rel = float("nan")
     if not (0 <= eps_rel < 0.1):
-        raise UnfoldError("BAD_EPSILON", f"weld_epsilon phải nằm trong [0, 0.1) (tương đối theo đường chéo bbox), nhận {weld_epsilon!r}.",
+        raise UnfoldError("BAD_EPSILON", f"weld_epsilon must be in [0, 0.1) (relative to the bbox diagonal), got {weld_epsilon!r}.",
                           {"weld_epsilon": weld_epsilon})
     explicit_up = up is not None          # None = automatic (glTF Y-up, others Z-up)
     up = str(up).lower() if explicit_up else None
     if explicit_up and up not in ("z", "y"):
-        raise UnfoldError("BAD_UP", f"--up chỉ nhận z hoặc y, nhận {up!r}.", {"up": up})
+        raise UnfoldError("BAD_UP", f"--up accepts only z or y, got {up!r}.", {"up": up})
     if decimate is not None:
         if isinstance(decimate, bool) or int(decimate) != decimate or decimate < 4:
-            raise UnfoldError("BAD_DECIMATE", f"--decimate cần số nguyên ≥ 4 (số mặt đích), nhận {decimate!r}.", {"decimate": decimate})
+            raise UnfoldError("BAD_DECIMATE", f"--decimate needs an integer ≥ 4 (target face count), got {decimate!r}.", {"decimate": decimate})
         decimate = int(decimate)
     exe = find_blender(blender) if decimate is not None else None   # fail early
 
@@ -1256,7 +1256,7 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
         if before <= decimate:
             decimation = {"target": decimate, "faces_before": before, "faces_after": before, "applied": False,
                           "blender": None, "blender_version": None}
-            warnings.append(warn("DECIMATE_SKIPPED", f"Mô hình chỉ có {before} mặt (≤ {decimate}); không cần giảm."))
+            warnings.append(warn("DECIMATE_SKIPPED", f"The model has only {before} faces (≤ {decimate}); no decimation needed."))
         else:
             V2, F2, binfo = _blender_decimate(cl.V, cl.F, decimate, exe)
             cl2 = _clean(V2, F2, None, np.full(len(F2), -1, dtype=np.int64), eps_rel)
@@ -1268,7 +1268,7 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
             decimation = {"target": decimate, "faces_before": before, "faces_after": int(len(cl.F)), "applied": True,
                           "blender": binfo["blender"], "blender_version": binfo["blender_version"]}
             if uv_dropped:
-                warnings.append(warn("UV_DROPPED", "Đã bỏ UV/vật liệu vì giảm số mặt bằng Blender làm đổi lưới."))
+                warnings.append(warn("UV_DROPPED", "UV/materials dropped because Blender decimation changed the mesh."))
 
     V, F = cl.V, cl.F
     an = _analyze(V, F)
@@ -1279,46 +1279,46 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
     if fixes.get("t_junctions_split"):
         warnings.append(warn(
             "T_JUNCTION",
-            f"Phát hiện {fixes['t_junctions_split']} đỉnh nằm giữa một cạnh khác (T-junction) làm cạnh hở giả; đã tách cạnh để nối lại.",
+            f"Found {fixes['t_junctions_split']} vertices lying in the middle of another edge (T-junctions) that made false open edges; the edges were split to reconnect them.",
             count=int(fixes["t_junctions_split"]),
         ))
     if oinfo.get("conflicts"):
         warnings.append(warn(
             "NON_ORIENTABLE",
-            f"Lưới có {oinfo['conflicts']} chỗ không thể thống nhất chiều mặt (bề mặt không định hướng được, kiểu dải Möbius).",
+            f"The mesh has {oinfo['conflicts']} places where face orientation cannot be made consistent (non-orientable surface, Moebius-strip style).",
             count=int(oinfo["conflicts"]),
         ))
     if oinfo.get("guessed") or oinfo.get("ambiguous"):
         warnings.append(warn(
             "ORIENTATION_GUESSED",
-            f"{oinfo.get('guessed', 0)} mảnh lưới hở được chọn chiều pháp tuyến theo quy tắc 'hướng ra xa tâm mảnh'; "
-            f"{oinfo.get('ambiguous', 0)} mảnh phẳng giữ nguyên chiều gốc. Hãy kiểm tra preview_3d.png (mặt cam là mặt trong).",
+            f"{oinfo.get('guessed', 0)} open mesh patches had their normal direction chosen by the 'point away from the patch centre' rule; "
+            f"{oinfo.get('ambiguous', 0)} flat patches kept their original direction. Check preview_3d.png (orange faces are inner faces).",
             guessed=int(oinfo.get("guessed", 0)), ambiguous=int(oinfo.get("ambiguous", 0)),
         ))
     if oinfo.get("cavities"):
-        warnings.append(warn("CAVITY_SHELL", f"{oinfo['cavities']} vỏ nằm lọt trong vỏ khác được giữ làm hốc rỗng (pháp tuyến hướng vào hốc).",
+        warnings.append(warn("CAVITY_SHELL", f"{oinfo['cavities']} shells lying inside another shell were kept as hollow cavities (normals point into the cavity).",
                              count=int(oinfo["cavities"])))
     bnd_ids = [tab.ids[i] for i in an["boundary"].tolist()]
     nm_ids = [tab.ids[i] for i in an["nonmanifold"].tolist()]
     if bnd_ids:
         warnings.append(warn(
             "OPEN_MESH",
-            f"Lưới hở: {len(bnd_ids)} cạnh biên trong {an['loops']} vòng (ví dụ {', '.join(bnd_ids[:5])}). Cần lưới kín để gập thành mô hình.",
+            f"Open mesh: {len(bnd_ids)} boundary edges in {an['loops']} loops (for example {', '.join(bnd_ids[:5])}). A closed mesh is needed to fold into a model.",
             edge=bnd_ids[0], edges=bnd_ids[:20], count=len(bnd_ids), loops=an["loops"],
         ))
     for i in an["nonmanifold"].tolist()[:100]:
         warnings.append(warn(
             "NON_MANIFOLD",
-            f"Cạnh {tab.ids[i]} có {int(an['counts'][i])} mặt chung (non-manifold).",
+            f"Edge {tab.ids[i]} is shared by {int(an['counts'][i])} faces (non-manifold).",
             edge=tab.ids[i], faces=int(an["counts"][i]),
         ))
     if len(nm_ids) > 100:
-        warnings.append(warn("NON_MANIFOLD", f"Tổng cộng {len(nm_ids)} cạnh non-manifold (chỉ liệt kê 100 cạnh đầu).", count=len(nm_ids)))
+        warnings.append(warn("NON_MANIFOLD", f"{len(nm_ids)} non-manifold edges in total (only the first 100 are listed).", count=len(nm_ids)))
     if cx["level"] == "too_many":
-        warnings.append(warn("TOO_COMPLEX", _level_message(cx["level"], cx["coplanar_groups"]) + " Nên dùng --decimate.",
+        warnings.append(warn("TOO_COMPLEX", _level_message(cx["level"], cx["coplanar_groups"]) + " Consider --decimate.",
                              groups=cx["coplanar_groups"]))
     if an["bodies"] > 1:
-        warnings.append(warn("MULTIPLE_BODIES", f"Lưới gồm {an['bodies']} thân rời nhau.", count=an["bodies"]))
+        warnings.append(warn("MULTIPLE_BODIES", f"The mesh consists of {an['bodies']} separate bodies.", count=an["bodies"]))
 
     sus = _up_axis_suspect(V, name, raw.source_up, explicit_up)
     if sus:
@@ -1381,15 +1381,15 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
 def _cli(argv: list[str]) -> dict:
     ap = argparse.ArgumentParser(
         prog="mesh_prep.py",
-        description="Chuẩn hoá lưới 3D thành work/normalized.obj (hàn đỉnh, bỏ mặt suy biến, pháp tuyến hướng ra, Z-up).",
+        description="Normalize a 3D mesh into work/normalized.obj (weld vertices, drop degenerate faces, outward normals, Z-up).",
     )
-    ap.add_argument("name", help="tên project")
+    ap.add_argument("name", help="project name")
     ap.add_argument("--weld-epsilon", type=float, default=None,
-                    help="ngưỡng hàn đỉnh, tương đối theo đường chéo bbox (mặc định lấy từ state.json, 1e-5)")
+                    help="vertex weld threshold, relative to the bbox diagonal (default from state.json, 1e-5)")
     ap.add_argument("--up", choices=["z", "y"], default=None,
-                    help="trục lên của file nguồn: mặc định glTF là Y-up, còn lại Z-up; --up z cho glTF thực ra Z-up")
-    ap.add_argument("--decimate", type=int, default=None, metavar="N", help="giảm xuống khoảng N mặt bằng Blender")
-    ap.add_argument("--blender", default=None, metavar="PATH", help="đường dẫn Blender (mặc định tự tìm)")
+                    help="up axis of the source file: glTF defaults to Y-up, everything else to Z-up; use --up z for a glTF that is really Z-up")
+    ap.add_argument("--decimate", type=int, default=None, metavar="N", help="decimate to about N faces with Blender")
+    ap.add_argument("--blender", default=None, metavar="PATH", help="path to Blender (found automatically by default)")
     ns = ap.parse_args(argv)
     return run(ns.name, weld_epsilon=ns.weld_epsilon, up=ns.up, decimate=ns.decimate, blender=ns.blender)
 
