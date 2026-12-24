@@ -16,6 +16,7 @@ UNFOLD is a workspace for [Claude Code](https://claude.com/claude-code) that rep
 
 - **Reads many formats**: OBJ (including concave n-gons), STL, glTF/GLB (Y-up is rotated to Z-up automatically), PLY, OFF. Welds vertices, drops degenerate faces, fixes flipped normals, splits T-junctions, rates complexity.
 - **Automatic unfolding**: splits the model into pieces (islands) so that no face overlaps another, pieces fit the paper, and there are few pieces and cuttable glue flaps. Edge lengths and areas are preserved up to rounding error.
+- **Whole parts** (optional): `/unfold <name> --seams parts` cuts many whole, recognisable pieces, like a hand-made pattern, with no long slits and artwork in one piece; matching pieces sit straight and together on the pages. It uses more pieces and pages than the default `auto`, which is best when you want the fewest pieces. A larger `--height` helps.
 - **Correct mountain/valley folds**: mountain folds are dash-dot lines, valley folds are evenly dashed lines, still distinguishable when printed in black and white.
 - **Smart glue flaps**: exactly one flap per seam pair, with automatic side switching, shrinking and angled trimming so flaps do not cover other faces; an edge that is too short gets its flap hidden automatically, with a warning.
 - **Texture printing** (optional, off by default): `/edit-artwork <name> on` prints the model's texture or material colours on the pieces, with bleed past the cut lines. Needs a model with UVs.
@@ -72,7 +73,7 @@ flowchart LR
 |---|---|---|
 | `/new-model <name> <file>` | Create a project, copy the 3D file into `input/` (read-only) | `state.json` |
 | `/prep <name>` | Normalize the mesh, rate its complexity | `work/normalized.obj`, `mesh_report.json`, `preview_3d.png` |
-| `/unfold <name> [--height MM]` | Unfold into 2D pieces (mm), glue flaps, fold lines | `work/unfold.json`, `unfold_preview.png` |
+| `/unfold <name> [--height MM] [--seams MODE]` | Unfold into 2D pieces (mm), glue flaps, fold lines | `work/unfold.json`, `unfold_preview.png` |
 | `/edit-seam`, `/edit-flap` | Cut/join edges, flip/hide/show flaps | updates `state.json` |
 | `/pack <name> [--paper A4\|Letter]` | Lay the pieces out on pages | `work/layout.json`, `page_NN.png` |
 | `/edit-layout <name> <I…>` | Lock the page, rotate or move one piece | updates `state.json` |

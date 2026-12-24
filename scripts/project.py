@@ -660,6 +660,10 @@ def cmd_status(name: str) -> dict:
                 reasons.append(f"paper: {us['paper']} → {s.get('paper')}")
             if us.get("seam_source", "auto") != s.get("seam_source", "auto"):
                 reasons.append(f"seam_source: {us.get('seam_source', 'auto')} → {s.get('seam_source', 'auto')}")
+            planned = (unfold.get("stats") or {}).get("parts")
+            if planned and bool(planned.get("uv")) != paths.uv_source.exists():
+                # Mode "parts" works with and without UVs, but plans differently
+                reasons.append("planned with UV seams that are gone" if planned.get("uv") else "planned without the UV seams there are now")
             if reasons:
                 add_stale(paths.unfold, "; ".join(reasons))
             else:
@@ -800,6 +804,9 @@ def cmd_status(name: str) -> dict:
     charts = (unfold.get("stats") or {}).get("charts") if unfold else None
     if charts:
         summary["charts"] = {k: charts.get(k) for k in ("source", "merged", "released_seams")}
+    parts = (unfold.get("stats") or {}).get("parts") if unfold else None
+    if parts:
+        summary["parts"] = {k: parts.get(k) for k in ("planned", "darts", "uv")}
     if qa_errors:
         summary["qa_errors"] = qa_errors
         summary["message"] = "Exported, but QA still reports errors; do not print yet. Run /qa to see the fix commands."
@@ -1087,8 +1094,10 @@ class _Trials:
         self.mesh_hash = common.file_hash(paths.normalized)
         try:
             cached = common.read_json(paths.work / self.mod.CACHE_NAME)
+            mode = state["settings"].get("seam_source", "auto")
+            # Mode "parts" does without UVs when there are none; the others fail, as unfold.run does
             self.uv = (common.read_json(paths.uv_source)
-                       if state["settings"].get("seam_source", "auto") != "auto" else None)
+                       if mode != "auto" and (mode != "parts" or paths.uv_source.exists()) else None)
             # Any other solution would have to be computed, which is too slow here.  The code version
             # may differ, though: what counts is that the result matches unfold.json.
             if {k: v for k, v in cached["key"].items() if k != "code"} != self._cache_key(float(unfold["scale"])):
@@ -1109,8 +1118,7 @@ class _Trials:
                **{k: float(st[k]) for k in ("height_mm", "flap_width_mm", "fold_threshold_deg", "margin_mm")}}
         if mode != "auto":
             geo = self.mod.Geometry(self.V, self.F, scale)
-            kept, _ = self.mod.plan_charts(geo, self.mod.source_seams(geo, self.uv, self.mesh_hash, mode))
-            key["kept_seams"] = self.mod._digest(sorted(kept))
+            key.update(self.mod.seam_plan(geo, self.uv, self.mesh_hash, mode)[3])
         return key
 
     def _compute(self, state: dict) -> dict:
@@ -1233,7 +1241,6 @@ def cmd_qa(name: str, trials: bool = False) -> dict:
     import shapely
     import shapely.affinity
     from shapely.geometry import Polygon
-    from shapely.ops import unary_union
     from shapely.strtree import STRtree
 
     paths = common.get_paths(name)
@@ -1508,7 +1515,8 @@ def cmd_qa(name: str, trials: bool = False) -> dict:
         parts = [g for _, g in tri_polys.get(iid, [])]
         parts += [poly for _pid, (ii, _, poly) in flap_polys.items() if ii == iid]
         if parts:
-            foot_local[iid] = unary_union(parts)
+            # On a fine grid: without one GEOS may drop pieces that almost touch, and with them the overflow they cause
+            foot_local[iid] = shapely.union_all(parts, grid_size=1e-9)
             minx, miny, maxx, maxy = foot_local[iid].bounds
             bb = isl.get("bbox")
             if bb and (abs(minx) > 1e-6 or abs(miny) > 1e-6 or abs(bb[2] - maxx) > 1e-4 or abs(bb[3] - maxy) > 1e-4):

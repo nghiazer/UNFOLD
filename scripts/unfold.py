@@ -17,6 +17,9 @@ Contract: docs/CONTRACT.md sections 1-4, 6, 10.  Outline of the method:
 6. settings.seam_source "uv" / "material" (contract 6a): UV seams and material boundaries
    from work/uv_source.json split the mesh into charts, small charts are merged into a
    neighbour, and step 3 runs with the kept seams excluded; small leftovers are rescued.
+7. settings.seam_source "parts" (contract 6b): PartPlanner replaces the strategies of step 3.
+   It merges faces into whole parts along borders that close completely, inside the UV
+   charts if there are any; the planned parts are the islands.
 
 Islands are written in an orientation in which they already fit the printable area,
 and that orientation depends only on the faces, never on the flap overrides.
@@ -62,10 +65,14 @@ DODGE_STEEP_DEG = 90.0        # steepest side a dodging flap may use at its unbl
 AUTO_HIDE_EDGE_MM = 10.0      # a seam this short with no room on either side is glued edge to edge
 CACHE_NAME = "unfold_cache.json"
 FOLD_NAMES = ("mountain", "valley", "flat")
-SEAM_SOURCES = ("auto", "uv", "material")
+SEAM_SOURCES = ("auto", "uv", "material", "parts")
 UV_TOL = 1e-4                 # UV units: corners closer than this are the same texture point
 SMALL_CHART_FACES = 3         # a UV/material chart with fewer faces than this is merged into a neighbour
 SMALL_CHART_MM2 = 150.0       # ... and so is one with less paper area than this
+PART_BORDER_SHARE = 0.15      # whole parts merge only along at least this share of the smaller perimeter
+SMALL_PART_SHARE = 0.012      # a planned part under this share of all paper joins a neighbour, with darts
+THIN_PART_MM = 3.0            # ... and one thinner than this on average; twin of THIN_ISLAND_MM in project.py (qa)
+DART_SHARE = 0.3              # longest dart: this x 2 x sqrt(area of the merged part)
 
 _GRID = np.radians(np.arange(0.0, 90.0, 2.0))
 
@@ -529,8 +536,11 @@ class Builder:
             if len(m) > 1:
                 self.blocked[self._flaps_hit(self.X[m], m, self.joined[m], self.X[m, :3])] = True
 
-    def merge(self, e: int, *, forced: bool = False, move_face: int | None = None):
-        """Join the islands on both sides of edge ``e``.  None on success, else (reason, info)."""
+    def place(self, e: int, move_face: int | None = None):
+        """Lay the smaller island against the other one along edge ``e``, without joining them.
+
+        Returns (its number, the other number, its faces, the other faces, its new points).
+        """
         geo = self.geo
         (f, i), (g, j) = geo.table.edge_faces[e]
         cs, cb = int(self.comp[f]), int(self.comp[g])
@@ -550,6 +560,12 @@ class Builder:
         Xs[..., 0] = c * Y[..., 0] - s * Y[..., 1]
         Xs[..., 1] = s * Y[..., 0] + c * Y[..., 1]
         Xs += (ta + tb) / 2
+        return cs, cb, small, big, Xs
+
+    def merge(self, e: int, *, forced: bool = False, move_face: int | None = None):
+        """Join the islands on both sides of edge ``e``.  None on success, else (reason, info)."""
+        geo = self.geo
+        cs, cb, small, big, Xs = self.place(e, move_face)
 
         bad = self._overlap(Xs, small, big, forced)
         if bad:
@@ -838,21 +854,29 @@ def _dissolve(B: Builder, rank: np.ndarray, limit: int) -> None:
             failed.add(tuple(sorted(faces.tolist())))
 
 
-def _rescue_small(B: Builder, kept: dict[int, str]) -> list[int]:
+def _rescue_small(B: Builder, kept: dict[int, str], thin: float = 0.0) -> list[int]:
     """Join islands still too small after unfolding the charts (seam modes only).
 
     A small chart whose released seams could not be joined, or a scrap that the overlap
     cuts left over, is joined to any neighbouring island, across a kept source seam if
     need be: UV seams before material boundaries, then long flat edges.  Overlap and page
     checks as for every merge.  Returns the edges joined, in order.
+
+    ``thin`` (mode "parts"): so is an island with less mean width than this, in mm.
     """
     geo = B.geo
     fe = geo.table.face_edges
     done: list[int] = []
     failed: set[int] = set()
+
+    def too_small(m: np.ndarray) -> bool:
+        area = geo.area3[m].sum()
+        return bool(len(m) < SMALL_CHART_FACES or area < SMALL_CHART_MM2
+                    or 2 * area < thin * geo.side_len[m][~B.joined[m]].sum())      # as project._mean_widths
+
     while True:
         todo = sorted((round(float(geo.area3[m].sum()), 6), len(m), int(m.min()), c) for c, m in B.members.items()
-                      if c not in failed and (len(m) < SMALL_CHART_FACES or geo.area3[m].sum() < SMALL_CHART_MM2))
+                      if c not in failed and too_small(m))
         if not todo:
             return done
         c = todo[0][3]
@@ -1130,6 +1154,9 @@ def _force_joins(B: Builder, joins: list[int]) -> None:
 # Seams from the source model: UV charts and material boundaries
 # --------------------------------------------------------------------------
 
+NO_UV_ACTION = {"uv": "cut along UV seams", "material": "cut along materials", "parts": "plan parts inside the UV seams"}
+
+
 def _no_uv(mode: str, reason: str) -> UnfoldError:
     why = {
         "missing": "work/uv_source.json is missing (the source file has no UV, or the UV was dropped by --decimate)",
@@ -1138,7 +1165,7 @@ def _no_uv(mode: str, reason: str) -> UnfoldError:
     }[reason]
     return UnfoldError(
         "NO_UV",
-        f"Cannot cut along {'UV seams' if mode == 'uv' else 'materials'}: {why}. "
+        f"Cannot {NO_UV_ACTION[mode]}: {why}. "
         "Use --seams auto to unfold automatically.",
         {"seam_source": mode, "reason": reason},
     )
@@ -1147,7 +1174,7 @@ def _no_uv(mode: str, reason: str) -> UnfoldError:
 def source_seams(geo: Geometry, uv_data: dict | None, mesh_hash: str, mode: str) -> dict[int, str]:
     """Joinable edges the source model already cuts: edge -> "uv_seam" | "material".
 
-    Material boundary: the two faces use different materials.  UV seam (mode "uv" only):
+    Material boundary: the two faces use different materials.  UV seam (not in mode "material"):
     the two faces give a shared corner different UVs (beyond UV_TOL), or only one of them
     has UVs.  Faces missing from uv_source.json have no UV and material -1.
     """
@@ -1174,7 +1201,7 @@ def source_seams(geo: Geometry, uv_data: dict | None, mesh_hash: str, mode: str)
         (f, i), (g, j) = geo.table.edge_faces[e]
         if mat[f] != mat[g]:
             out[e] = "material"
-        elif mode == "uv" and (has[f] != has[g] or has[f] and max(
+        elif mode != "material" and (has[f] != has[g] or has[f] and max(
                 float(np.abs(uv[f, i] - uv[g, (j + 1) % 3]).max()),
                 float(np.abs(uv[f, (i + 1) % 3] - uv[g, j]).max())) > UV_TOL):
             out[e] = "uv_seam"        # joinable: f's corner i is g's corner j+1 and vice versa
@@ -1259,6 +1286,178 @@ def plan_charts(geo: Geometry, src: dict[int, str], small_faces: int = SMALL_CHA
                     stuck.discard(d)
     kept = frozenset(e for e in src if e not in released)
     return kept, {"source": n_charts, "merged": len(faces_of), "released_seams": len(released)}
+
+
+# --------------------------------------------------------------------------
+# Whole parts
+# --------------------------------------------------------------------------
+
+class PartPlanner:
+    """Merges the single faces in ``B`` into whole parts (contract 6b).
+
+    Parts are the islands of ``B`` and carry its island numbers.  Only the borders of a part
+    that just grew are looked at again: a refused merge stays refused until one of the two
+    parts changes.  Ties are broken by lowest faces, never by island numbers.
+    """
+
+    def __init__(self, B: Builder, barriers):
+        geo = B.geo
+        self.B, self.geo = B, geo
+        self.order: list[int] = []               # edges the parts were merged along
+        k = len(geo.table.ids)
+        self.length = np.array([geo.edge_len(e) for e in range(k)])
+        self.weight = self.length * (1.0 - geo.angle / 180.0) ** 2
+        self.low = {f: f for f in range(geo.m)}
+        self.area = {f: float(geo.area3[f]) for f in range(geo.m)}
+        self.rim = {f: float(geo.side_len[f].sum()) for f in range(geo.m)}       # perimeter, darts included
+        self.stamp = {f: 0 for f in range(geo.m)}                                # changes when the part does
+        # part -> neighbour -> edges between them; both directions share one list
+        self.border: dict[int, dict[int, list[int]]] = {f: {} for f in range(geo.m)}
+        self._row = np.zeros(geo.m, dtype=np.int64)
+        for e in np.flatnonzero(geo.joinable).tolist():
+            if e not in barriers:
+                (f, _), (g, _) = geo.table.edge_faces[e]
+                es = self.border[f].setdefault(g, [])
+                self.border[g][f] = es
+                es.append(e)
+
+    def runs(self, edges) -> list[list[int]]:
+        """Edges grouped by shared mesh vertices, longest run first."""
+        G = nx.Graph()
+        for e in edges:
+            a, b = self.geo.table.edges[e]
+            G.add_edge(int(a), int(b), e=e)
+        found = [sorted(d["e"] for _, _, d in G.subgraph(c).edges(data=True)) for c in nx.connected_components(G)]
+        return sorted(found, key=lambda es: (-round(self.total(es), 6), es))
+
+    def total(self, edges) -> float:
+        return math.fsum(self.length[e] for e in edges)
+
+    def longest(self, edges) -> int:
+        return min(edges, key=lambda e: (-round(float(self.length[e]), 6), e))
+
+    def meet(self, placed, edges) -> np.ndarray:
+        """Which border edges coincide on paper when the small part lies as in ``placed`` (Builder.place)."""
+        cs, _, small, _, Xs = placed
+        self._row[small] = np.arange(len(small))
+        sides = np.array([s if self.B.comp[s[0][0]] == cs else (s[1], s[0])
+                          for s in (self.geo.table.edge_faces[e] for e in edges)])
+        (f, i), (g, j) = sides[:, 0].T, sides[:, 1].T
+        return self.B.gap(f, i, g, j, Xs[self._row[f]]) < self.B.weld
+
+    def join(self, e: int) -> int | None:
+        """Merge the two parts along ``e``; the number of the merged part, or None if it is refused."""
+        B = self.B
+        (f, _), (g, _) = self.geo.table.edge_faces[e]
+        a, b = int(B.comp[f]), int(B.comp[g])
+        if B.merge(e) is not None:
+            return None
+        c = int(B.comp[f])
+        d = b if c == a else a
+        m = B.members[c]
+        self.order.append(e)
+        self.low[c] = min(self.low[c], self.low.pop(d))
+        self.area[c] += self.area.pop(d)
+        del self.rim[d]
+        self.rim[c] = float(self.geo.side_len[m][~B.joined[m]].sum())
+        self.stamp[c] += self.stamp.pop(d) + 1
+        del self.border[c][d]
+        for n, es in self.border.pop(d).items():
+            if n != c:
+                del self.border[n][d]
+                mine = self.border[c].setdefault(n, [])
+                self.border[n][c] = mine
+                mine += es
+        return c
+
+    def whole_borders(self) -> None:
+        """Step 1: merge where every edge of the longest run closes; the best border first.
+
+        A border that is short beside both parts is no border to merge along: two strips that
+        touch at a tip stay two parts.  Coplanar borders are exempt, so a flat face stays whole.
+        """
+        heap: list[tuple] = []
+
+        def push(a: int, b: int) -> None:
+            es, rim = self.border[a][b], min(self.rim[a], self.rim[b])
+            if self.total(es) < PART_BORDER_SHARE * rim and (self.geo.angle[es] >= COPLANAR_DEG).any():
+                return                  # looked at again when one of the two has changed
+            gain = math.fsum(self.weight[e] for e in es) / rim
+            la, lb = self.low[a], self.low[b]
+            heapq.heappush(heap, (-round(gain, 6), min(la, lb), max(la, lb), a, b, self.stamp[a], self.stamp[b]))
+
+        for a in sorted(self.border):
+            for b in self.border[a]:
+                if a < b:
+                    push(a, b)
+        while heap:
+            *_, a, b, sa, sb = heapq.heappop(heap)
+            if self.stamp.get(a) != sa or self.stamp.get(b) != sb:
+                continue                # one of them has changed since; that border was queued again
+            run = self.runs(self.border[a][b])[0]
+            e = self.longest(run)
+            if self.meet(self.B.place(e), run).all():
+                c = self.join(e)
+                if c is not None:
+                    for n in self.border[c]:
+                        push(c, n)
+
+    def small_parts(self) -> None:
+        """Step 2: a small part joins its best neighbour; what does not close stays open as short darts."""
+        limit = SMALL_PART_SHARE * float(self.geo.area3.sum())
+        stuck: set[int] = set()
+        while True:
+            todo = [(round(a, 6), self.low[c], c) for c, a in self.area.items() if a < limit and c not in stuck]
+            if not todo:
+                return
+            c = min(todo)[2]
+            merged = next((d for *_, e in self._offers(c) if (d := self.join(e)) is not None), None)
+            if merged is None:
+                stuck.add(c)
+            else:
+                stuck.discard(c)
+                stuck -= {merged, *self.border[merged]}         # its neighbours have a new choice
+
+    def _offers(self, c: int) -> list[tuple]:
+        """Every way to lay part ``c`` against a neighbour with short enough darts, best first."""
+        B, offers = self.B, []
+        for n, es in self.border[c].items():
+            size = math.sqrt(self.area[c] + self.area[n])
+            done: set[int] = set()
+            for e in sorted(es):
+                if e in done:
+                    continue            # closes together with an earlier edge: the same position
+                placed = B.place(e)
+                on = self.meet(placed, es)
+                closed = [x for x, ok in zip(es, on) if ok]
+                done.update(closed)
+                darts = [self.total(r) for r in self.runs([x for x, ok in zip(es, on) if not ok])]
+                if darts and darts[0] > DART_SHARE * 2 * size:
+                    continue
+                _, _, _, big, Xs = placed
+                points = np.concatenate([Xs[:, :3].reshape(-1, 2), B.X[big, :3].reshape(-1, 2)])
+                compact = size ** 2 / float(shapely.area(shapely.convex_hull(shapely.multipoints(points))))
+                value = self.total(closed) / self.rim[c] + 0.5 * compact - math.fsum(darts) / size
+                offers.append((-round(value, 6), self.low[n], e))
+        return sorted(offers)
+
+
+def solve_parts(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, kept: dict[int, str]):
+    """The planned parts as islands: ("parts", builder, folds in the order they were made).
+
+    ``kept``: source seams that no merge may cross (edge -> kind); only the final rescue may.
+    The order holds the folds of the plan and nothing else, so an edited group is rebuilt
+    without ever joining across the border of a part, a dart or a kept seam on its own.
+    """
+    barred = [p for e, ps in enumerate(geo.pairings) if not geo.joinable[e] for p in ps]
+    plan = PartPlanner(Builder(geo, sheet, X0, barred, weld), kept)
+    plan.whole_borders()
+    plan.small_parts()
+    B = plan.B
+    B.find_blocked(B.members)
+    first = plan.order + _rescue_small(B, kept, THIN_PART_MM)
+    rest = sorted({int(e) for e in geo.table.face_edges[B.joined]} - set(first))
+    return "parts", B, np.array(first + rest, dtype=np.int64)
 
 
 # --------------------------------------------------------------------------
@@ -1898,16 +2097,20 @@ def _cut_pairs(B: Builder) -> list[tuple[str, int, tuple]]:
 
 
 def automatic_solution(geo: Geometry, sheet: Sheet, threshold: float, excluded: frozenset = frozenset(),
-                       late: frozenset = frozenset(), kept: dict | None = None) -> dict:
+                       late: frozenset = frozenset(), kept: dict | None = None, parts: bool = False) -> dict:
     """Islands and flaps without any override, as plain JSON data (exact floats).
 
     ``kept`` (seam modes only): kept source seams -> kind; small islands may still be joined
     across them, and those edges are appended to the order so that edits rebuild them.
+    ``parts``: the islands are the planned parts of contract 6b.
     """
     X0 = _face_points(geo.flat, geo.side_len, sheet)
     for weld in (WELD_MM, STRICT_MM):
-        strategy, B, order = solve_base(geo, sheet, X0, weld, threshold, excluded, late)
-        if kept is not None:
+        if parts:
+            strategy, B, order = solve_parts(geo, sheet, X0, weld, kept or {})
+        else:
+            strategy, B, order = solve_base(geo, sheet, X0, weld, threshold, excluded, late)
+        if kept is not None and not parts:
             extra = [e for e in _rescue_small(B, kept) if e in kept]     # released ones are in the order
             order = np.concatenate([order, np.array(extra, dtype=np.int64)])
         welded = _weld(B)
@@ -1984,9 +2187,24 @@ def _number(settings: dict, key: str, allow_zero: bool) -> float:
 def _seam_source(settings: dict) -> str:
     mode = settings.get("seam_source", "auto")
     if mode not in SEAM_SOURCES:
-        raise UnfoldError("BAD_SETTING", f"Invalid seam_source value: {mode!r} (auto, uv or material).",
+        raise UnfoldError("BAD_SETTING", f"Invalid seam_source value: {mode!r} (auto, uv, material or parts).",
                           {"setting": "seam_source"})
     return mode
+
+
+def seam_plan(geo: Geometry, uv_source: dict | None, mesh_hash: str, mode: str):
+    """(source seams, kept ones, chart stats, cache key fields) of a seam mode other than "auto".
+
+    "parts" does without UVs when there are none (``uv_source`` None): no seams, no stats.
+    """
+    if mode == "parts" and uv_source is None:
+        src, kept, stats = {}, frozenset(), None
+    else:
+        src = source_seams(geo, uv_source, mesh_hash, mode)
+        kept, stats = plan_charts(geo, src)
+    # The kind of a seam only decides what the rescue crosses first
+    return src, kept, stats, {"kept_seams": _digest(
+        [[e, src[e]] for e in sorted(kept)] if mode == "parts" else sorted(kept))}
 
 
 def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str,
@@ -1994,7 +2212,7 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
     """Build the unfold.json object.  Allocates pair IDs in ``state`` (a private copy).
 
     ``uv_source``: contents of work/uv_source.json, needed when settings.seam_source is
-    "uv" or "material".
+    "uv" or "material"; "parts" uses it when it is there.
     """
     st = state["settings"]
     seam_mode = _seam_source(st)
@@ -2019,14 +2237,14 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
     sheet = Sheet(x1 - x0, y1 - y0, flap_w)
     warnings: list[dict] = []
 
-    # ---- seams from the source model (uv / material): charts cut apart, small ones merged ----
+    # ---- seams from the source model: charts cut apart, small ones merged ----
     src: dict[int, str] = {}
     excluded: frozenset = frozenset()
     chart_stats = None
+    seam_key: dict = {}
     if seam_mode != "auto":
-        src = source_seams(geo, uv_source, mesh_hash, seam_mode)
-        excluded, chart_stats = plan_charts(geo, src)
-        if not src:
+        src, excluded, chart_stats, seam_key = seam_plan(geo, uv_source, mesh_hash, seam_mode)
+        if not src and seam_mode != "parts":
             warnings.append(warn(
                 "NO_SOURCE_SEAMS",
                 ("The model has only one material (no material boundary between adjacent faces)"
@@ -2051,14 +2269,14 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
 
     # ---- islands: the automatic solution, then the edge overrides on top of it ----
     key = {"mesh_hash": mesh_hash, "code": _code_version(), "height_mm": height, "flap_width_mm": flap_w,
-           "fold_threshold_deg": threshold, "paper": st["paper"], "margin_mm": margin, "seam_source": seam_mode}
-    if seam_mode != "auto":
-        key["kept_seams"] = _digest(sorted(excluded))
+           "fold_threshold_deg": threshold, "paper": st["paper"], "margin_mm": margin, "seam_source": seam_mode,
+           **seam_key}
 
     def solve():
         _check_single_faces(geo, sheet, height)
         return automatic_solution(geo, sheet, threshold, excluded, frozenset(src) - excluded,
-                                  None if seam_mode == "auto" else {e: src[e] for e in excluded})
+                                  None if seam_mode == "auto" else {e: src[e] for e in excluded},
+                                  seam_mode == "parts")
 
     base = cached_solution(cache, key, solve)
     X0 = _face_points(geo.flat, geo.side_len, sheet)
@@ -2089,6 +2307,17 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
     for n, isl in enumerate(islands):
         isl.id = f"I{n + 1}"
         isl_of[isl.faces] = n
+
+    # Parts as planned, whatever the overrides made of them: face -> part, and the edges open inside one
+    part_of = np.zeros(geo.m, dtype=np.int64)
+    n_darts = 0
+    if seam_mode == "parts":
+        for n, item in enumerate(base["islands"]):
+            part_of[item["faces"]] = n
+        folded = set(base["joined"])
+        for e in np.flatnonzero(geo.joinable).tolist():
+            (f, i), (g, _) = geo.table.edge_faces[e]
+            n_darts += part_of[f] == part_of[g] and e not in src and 3 * f + i not in folded
 
     # ---- pairs and registry ----
     registry = state["pair_registry"]
@@ -2180,6 +2409,10 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
                 reason = "force_cut"
             elif e in src:
                 reason = src[e]
+            elif part_of[fs[0][0]] != part_of[fs[1][0]]:
+                reason = "part"
+            elif seam_mode == "parts" and isl_of[fs[0][0]] == isl_of[fs[1][0]]:
+                reason = "dart"
             elif isl_of[fs[0][0]] == isl_of[fs[1][0]]:
                 reason = "tree"
             else:
@@ -2252,6 +2485,11 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
     }
     if seam_mode != "auto":         # absent = auto, so auto output stays as it always was
         settings_out["seam_source"] = seam_mode
+    if seam_mode == "parts":
+        stats["parts"] = {"planned": len(base["islands"]), "darts": int(n_darts), "uv": chart_stats is not None,
+                          "border_share": PART_BORDER_SHARE,
+                          "small_share": SMALL_PART_SHARE, "dart_share": DART_SHARE}
+    if chart_stats is not None:
         stats["charts"] = {**chart_stats, "small_faces": SMALL_CHART_FACES, "small_area_mm2": SMALL_CHART_MM2}
         stats["source_cuts"] = sum(1 for r in edges_out if r["cut_reason"] in ("uv_seam", "material"))
     return {
@@ -2329,6 +2567,8 @@ def run(name: str, state: dict | None = None, *, height=None, flap_width=None, f
             uv_source = json.loads(paths.uv_source.read_bytes())
         except (OSError, ValueError, RecursionError):
             raise _no_uv(seam_mode, "invalid") from None
+        if uv_source is None and seam_mode == "parts":      # "null" is a broken file, not a missing one
+            raise _no_uv(seam_mode, "invalid")
     result = compute(vertices, faces, work, mesh_hash, paths.work / CACHE_NAME, uv_source)
 
     before = paths.unfold.read_bytes() if paths.unfold.exists() else None
@@ -2355,6 +2595,8 @@ def run(name: str, state: dict | None = None, *, height=None, flap_width=None, f
         "flap_overlaps": sum(1 for p in result["pairs"] if p["flap"]["overlaps"]),
         "seam_source": seam_mode,
     }
+    if "parts" in stats:
+        summary["parts"] = {k: stats["parts"][k] for k in ("planned", "darts", "uv")}
     if "charts" in stats:
         summary["charts"] = {k: stats["charts"][k] for k in ("source", "merged", "released_seams")}
         summary["source_cuts"] = stats["source_cuts"]
@@ -2370,7 +2612,8 @@ def _cli(argv: list[str]) -> dict:
     ap.add_argument("--paper", choices=list(common.PAPER_SIZES))
     ap.add_argument("--margin", type=float, metavar="MM")
     ap.add_argument("--seams", choices=list(SEAM_SOURCES),
-                    help="where to cut: auto, uv (UV seams + material boundaries) or material")
+                    help="where to cut: auto, uv (UV seams + material boundaries), material, "
+                         "or parts (whole pieces closed along their borders)")
     ap.add_argument("--reset", action="store_true", help="clear overrides and pair numbers, keep settings")
     a = ap.parse_args(argv)
     return run(a.name, height=a.height, flap_width=a.flap_width, fold_threshold=a.fold_threshold,

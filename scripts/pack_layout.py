@@ -24,6 +24,9 @@ Contract: docs/CONTRACT.md sections 4, 6, 7, 10.  Outline:
 * Locked islands (state.overrides.islands, matched by exact face set) are placed
   exactly as given.  They only warn (OUT_OF_MARGIN, ISLAND_OVERLAP, measured on the
   true footprint polygons); automatic islands keep their distance from them.
+* Tidy pages, only when unfold.json has seam_source "parts": pieces stand straight (the four
+  turns of their own axis), matching pieces form families that are laid side by side with
+  the same turn.  Same raster, padding, locks and final check; its own section below.
 * Everything is deterministic: same inputs, byte-identical layout.json.
 * A failing run leaves state.json, unfold.json and layout.json as they were.
 """
@@ -65,6 +68,23 @@ CALL_OPS = 2.0e4            # fixed overhead of one raster test, in cell operati
 FFT_CACHE_BYTES = 256 << 20
 RULES = ("top", "right", "bottom")
 SHUFFLE_SEED = 20240601
+
+# Tidy pages (docs/CONTRACT.md section 7), only for seam_source "parts"
+RECT_TIE = 0.01             # rectangles this much larger than the smallest still compete
+PARALLEL_DEG = 1.0          # an outline edge within this angle of a page axis counts as parallel to it
+FAMILY_TOL = 0.005          # same face area and same rectangle
+UNION_GRID_MM = 1e-7
+POSE_CELLS = 100            # half the raster on which the turns of two pieces are compared
+KIN_TOL = 0.1               # families with rectangles this similar line up with each other
+TIDY_CHOICES = (("first", "whole", "fresh"), ("column", "row"), ("bottom", "top", "right"), (False, True))
+TIDY_MODES = [(policy, along, rule, mix) for along in TIDY_CHOICES[1] for rule in TIDY_CHOICES[2]
+              for policy in TIDY_CHOICES[0] for mix in TIDY_CHOICES[3]]
+TIDY_STAGES = (12, 3)       # each stage gets the finest cells that leave room for this many runs
+TIDY_BUDGET = 1.5           # tidy runs share most of their work, so an operation takes less time
+TIDY_PATIENCE = 20          # stop after this many changed plans per island without progress
+TIDY_SHARE = 0.4            # share of the work budget for the systematic runs
+LINE_UP_MM = 40.0           # a piece is moved at most this far to stand in line with its family
+TIDY_MEMO_BYTES = 256 << 20
 SQRT_HALF = math.sqrt(0.5)
 ARC = 1.0 / math.cos(math.pi / 32)   # GEOS round buffers (quad_segs=8) are inscribed polygons
 
@@ -182,6 +202,7 @@ class Cand:
     h: float
     rank: int             # 0 = multiple of 90, 1 = oblique
     fits: bool = True
+    turn: float = 0.0     # tidy pages: degrees from the family's common pose
 
 
 @dataclass
@@ -196,6 +217,11 @@ class Item:
     anchor_deg: float = 0.0               # unfold.json islands[].anchor_deg (0 when unfold does not write it)
     cands: list = field(default_factory=list)
     shapes: list = field(default_factory=list)
+    face_pts: np.ndarray = None           # tidy pages: corners of the faces alone
+    family: int = -1                      # tidy pages: index of the family ...
+    kin: int = -1                         # ... and of its group of similar families
+    axis: float = 0.0                     # tidy pages: rotation of the common pose
+    lean: dict = field(default_factory=dict)
     _geom: object = None
 
     def geom(self):
@@ -333,6 +359,14 @@ class Shape:
     ncells: int
     fit: bool = True      # bbox fits the printable area
     F: object = None      # cached rfft2 of T on the page grid
+    # tidy pages only
+    turn: float = 0.0
+    family: int = -1
+    kin: int = -1
+    fx: int = 0           # cell of the lower-left corner of the faces' box, counted from cell (0, 0)
+    fy: int = 0
+    dx: float = 0.0       # the footprint starts this far inside cell (0, 0), so that corner sits on the raster
+    dy: float = 0.0
 
 
 def _shapes(item: Item, grid: Grid) -> list[Shape]:
@@ -345,13 +379,32 @@ def _shapes(item: Item, grid: Grid) -> list[Shape]:
         P = _rotated(item.pts, c.angle)
         lo, hi = P.min(0), P.max(0)
         w, h = float(hi[0] - lo[0]), float(hi[1] - lo[1])
+        tidy = {}
+        if item.face_pts is not None:
+            lo, w, h, tidy = _snap_faces(item, c, lo, w, h, grid)
         mw = int(math.floor(w / r + 1e-9)) + 1
         mh = int(math.floor(h / r + 1e-9)) + 1
         T = _scan(_rotate_edges(e_in, c.angle, lo), 0.0, 0.0, r, mh, mw)
         D = _scan(_rotate_edges(e_out, c.angle, lo), -k * r, -k * r, r, mh + 2 * k, mw + 2 * k)
         out.append(Shape(item.index, c.angle, c.rank, w, h, lo, T, D, int(T.sum()),
-                         fit=c.fits and w <= grid.pw + FIT_TOL_MM and h <= grid.ph + FIT_TOL_MM))
+                         fit=c.fits and w <= grid.pw + FIT_TOL_MM and h <= grid.ph + FIT_TOL_MM, **tidy))
     return out
+
+
+def _snap_faces(item: Item, c: Cand, lo: np.ndarray, w: float, h: float, grid: Grid):
+    """Widen the box to the left and below by less than a cell, so that the lower-left corner
+    of the faces falls on the raster: matching pieces then line up although their flaps differ."""
+    r = grid.r
+    off = _rotated(item.face_pts, c.angle).min(0) - lo
+    cells = np.ceil(off / r - 1e-9)
+    d = np.maximum(cells * r - off, 0.0)
+    if w + d[0] > grid.pw + FIT_TOL_MM:
+        d[0] = 0.0
+    if h + d[1] > grid.ph + FIT_TOL_MM:
+        d[1] = 0.0
+    tidy = {"turn": c.turn, "family": item.family, "kin": item.kin, "fx": int(cells[0]), "fy": int(cells[1]),
+            "dx": float(d[0]), "dy": float(d[1])}
+    return lo - d, w + float(d[0]), h + float(d[1]), tidy
 
 
 class Ctx:
@@ -361,6 +414,8 @@ class Ctx:
         self.grid = grid
         self.ops = 0.0
         self.cache_bytes = 0
+        self.memo_bytes = 0
+        self.spots: dict = {}
 
     def fft_of(self, s: Shape):
         if s.F is not None:
@@ -385,11 +440,15 @@ class Page:
         self.empty = True
         self.auto: list[tuple] = []  # (shape, X, Y)
         self.oversize = False
+        self.cells: list[tuple] = []  # tidy pages: (family, kin, turn, row, column) of every piece
+        self.key = frozenset({number})   # tidy pages: names the content of the page
+        self.full: frozenset = frozenset()   # tidy pages: shapes (item, turn) known not to fit any more
 
     def copy(self) -> "Page":
         p = Page.__new__(Page)
         p.number, p.occ, p.used, p.F, p.empty = self.number, self.occ.copy(), self.used, self.F, self.empty
         p.auto, p.oversize = list(self.auto), self.oversize
+        p.cells, p.key, p.full = list(self.cells), self.key, self.full
         return p
 
     def stamp(self, mask: np.ndarray, iy: int, jx: int) -> None:
@@ -402,16 +461,15 @@ class Page:
         self.occ[iy + a0:iy + a1, jx + b0:jx + b1] |= mask[a0:a1, b0:b1]
         self.F = None
 
-    def find(self, s: Shape, rule: str, ctx: Ctx):
-        """Best free cell (iy, jx) for shape s under ``rule``, or None."""
+    def free(self, s: Shape, ctx: Ctx):
+        """Boolean (rows, columns) array of the free cells for shape s, or None when there is none."""
         g = ctx.grid
         vy = int(math.floor((g.ph - s.h) / g.r + 1e-9)) + 1
         vx = int(math.floor((g.pw - s.w) / g.r + 1e-9)) + 1
         if vy <= 0 or vx <= 0:
             return None
-        mh, mw = s.T.shape
         if self.empty:
-            return 0, 0
+            return np.ones((vy, vx), dtype=bool)
         if g.GX * g.GY - self.used < s.ncells:
             return None
         if self.F is None:
@@ -419,16 +477,29 @@ class Page:
             ctx.ops += 0.5 * g.cells
         C = scipy.fft.irfft2(self.F * ctx.fft_of(s), s=(g.FY, g.FX))
         ctx.ops += g.cells + CALL_OPS
-        feas = C[:vy, :vx] < 0.5
+        return C[:vy, :vx] < 0.5
+
+    def clear(self, s: Shape, iy: int, jx: int) -> bool:
+        """The FFT is float: confirm a free cell on the boolean raster."""
+        mh, mw = s.T.shape
+        return not (self.occ[iy:iy + mh, jx:jx + mw] & s.T).any()
+
+    def find(self, s: Shape, rule: str, ctx: Ctx):
+        """Best free cell (iy, jx) for shape s under ``rule``, or None."""
+        feas = self.free(s, ctx)
+        if feas is None:
+            return None
+        if self.empty:
+            return 0, 0
         if rule == "right":
             feas = feas.T
-        for _ in range(8):                 # the FFT is float: confirm on the boolean raster
+        for _ in range(8):
             flat = int(np.argmax(feas))
             a, b = divmod(flat, feas.shape[1])
             if not feas[a, b]:
                 return None
             iy, jx = (b, a) if rule == "right" else (a, b)
-            if not (self.occ[iy:iy + mh, jx:jx + mw] & s.T).any():
+            if self.clear(s, iy, jx):
                 return iy, jx
             feas[a, b] = False
         return None
@@ -496,15 +567,17 @@ def _greedy(items: list[Item], order: list[int], rule: str, base: list[Page], ct
     return _quality(pages, g), pages
 
 
+def _extent(pg: Page, g: Grid) -> float:
+    if not pg.auto:
+        return 0.0
+    x1 = max(X + s.w for s, X, Y in pg.auto) - g.x0
+    y1 = max(Y + s.h for s, X, Y in pg.auto) - g.y0
+    return x1 * y1
+
+
 def _quality(pages: list[Page], g: Grid) -> tuple:
-    def extent(pg: Page) -> float:
-        if not pg.auto:
-            return 0.0
-        x1 = max(X + s.w for s, X, Y in pg.auto) - g.x0
-        y1 = max(Y + s.h for s, X, Y in pg.auto) - g.y0
-        return x1 * y1
-    last = extent(pages[-1]) if pages else 0.0
-    return (len(pages), round(last, 3), round(sum(extent(p) for p in pages), 3))
+    last = _extent(pages[-1], g) if pages else 0.0
+    return (len(pages), round(last, 3), round(sum(_extent(p, g) for p in pages), 3))
 
 
 def _orders(items: list[Item]) -> list[list[int]]:
@@ -567,12 +640,14 @@ def _search(items: list[Item], base: list[Page], ctx: Ctx, budget: float, best=N
     return best
 
 
-def _pack_auto(items: list[Item], locks: list[tuple], rect: tuple, pad: float, pages_locked: int):
+def _pack_auto(items: list[Item], locks: list[tuple], rect: tuple, pad: float, pages_locked: int, tidy=None):
     """Nest the automatic islands.  ``locks`` = [(page, page geometry)].  Returns pages whose
     ``auto`` lists (shape, X, Y).  A cheap probe run at PROBE_RES_MM measures the work of one
-    greedy run; the finest cell size that leaves room for MIN_RUNS runs is then searched."""
+    greedy run; the finest cell size that leaves room for MIN_RUNS runs is then searched.
+    ``tidy`` = [(page, family, kin, turn, x, y of the faces' corner)] of the locked islands
+    lays the pages out in rows of matching pieces instead (section "Tidy pages")."""
     x0, y0, x1, y1 = rect
-    budget = _budget(len(items))
+    budget = _budget(len(items)) * (1.0 if tidy is None else TIDY_BUDGET)
 
     def setup(r: float):
         grid = Grid(x0, y0, x1 - x0, y1 - y0, r, pad)
@@ -583,11 +658,22 @@ def _pack_auto(items: list[Item], locks: list[tuple], rect: tuple, pad: float, p
             pg.stamp(_scan(_ring_edges(geom.buffer(grid.rho_out, quad_segs=8)), x0, y0, r, grid.FY, grid.FX), 0, 0)
             pg.used = int(pg.occ[:grid.GY, :grid.GX].sum())
             pg.empty = False
+        for page, fam, kin, turn, x, y in tidy or []:
+            base[page - 1].cells.append((fam, kin, turn, round((y - y0) / r), round((x - x0) / r)))
         for it in items:
             it.shapes = _shapes(it, grid)
         return ctx, base
 
     ctx, base = setup(PROBE_RES_MM)
+    if tidy is not None:
+        plan = [(m, TIDY_MODES[0]) for m in _family_orders(items)[0]]
+        best = _tidy_run(items, plan, base, ctx, {})
+        per_run, budget = ctx.ops, (budget - ctx.ops) / len(TIDY_STAGES)
+        for runs in TIDY_STAGES:                 # many plans on coarse cells, then the best ones on fine cells
+            r = next((r for r in RES_STEPS_MM if per_run * (PROBE_RES_MM / r) ** 2 * runs <= budget), PROBE_RES_MM)
+            ctx, base = setup(r)
+            best, plan = _tidy_search(items, base, ctx, budget, best, plan)
+        return best[1]
     first = (list(_orders(items)[0]), RULES[0])
     probe = _greedy(items, first[0], first[1], base, ctx)
     per_run, spent = ctx.ops, ctx.ops
@@ -600,6 +686,408 @@ def _pack_auto(items: list[Item], locks: list[tuple], rect: tuple, pad: float, p
             return min(best, probe, key=lambda b: b[0])[1]
     best = _search(items, base, ctx, budget, best=probe, tried={(tuple(first[0]), first[1])})
     return best[1]
+
+
+# --------------------------------------------------------------------------
+# Tidy pages (seam_source "parts")
+# --------------------------------------------------------------------------
+
+def _own_axis(rings: list, pts: np.ndarray) -> tuple[float, float, float]:
+    """(angle in [0, 90), width, height): the turn that puts the minimum-area rectangle around
+    the faces parallel to the page.  Rectangles within RECT_TIE of the smallest compete by the
+    outline length parallel to the page, then by the smallest angle."""
+    hull = _hull(pts)
+    e = np.roll(hull, -1, axis=0) - hull
+    e = e[np.hypot(e[:, 0], e[:, 1]) > 1e-9]
+    angs = np.round(np.degrees(np.mod(-np.arctan2(e[:, 1], e[:, 0]), math.pi / 2)), 6)
+    angs = np.unique(np.where((angs < 1e-6) | (angs > 90.0 - 1e-6), 0.0, angs))
+    w, h = _extents(hull, angs)
+    ok = np.flatnonzero(w * h <= (w * h).min() * (1.0 + RECT_TIE))
+    d = np.vstack([np.roll(r, -1, axis=0) - r for r in rings])
+    ln, th = np.hypot(d[:, 0], d[:, 1]), np.degrees(np.arctan2(d[:, 1], d[:, 0]))
+
+    def parallel(a: float) -> float:
+        t = np.mod(th + a, 90.0)
+        return float(ln[np.minimum(t, 90.0 - t) <= PARALLEL_DEG].sum())
+
+    k = min(ok, key=lambda i: (-round(parallel(angs[i]), 2), angs[i]))
+    return float(angs[k]), float(w[k]), float(h[k])
+
+
+def _tidy_items(unfold: dict, items: list[Item], pw: float, ph: float) -> None:
+    """Own axis, family, kin and rotation candidates of every island.
+
+    A turn is counted from the pose of the family's first member: the member is laid on it in
+    each of its four turns, and the one that covers it best (faces first, then fold lines, then
+    flaps to break ties) is turn 0.  Similar families (kin) share that pose, so their turns compare too."""
+    folds: dict[str, list] = {}
+    for e in unfold.get("edges") or []:
+        if e.get("kind") == "fold" and e.get("visible"):
+            for side in (e.get("sides") or [])[:1]:
+                folds.setdefault(side["island"], []).append([side["a"], side["b"]])
+    info = []
+    for it, isl in zip(items, unfold.get("islands") or []):
+        tri = [np.asarray(t["points"], dtype=float).reshape(-1, 2) for t in isl.get("triangles") or []]
+        it.face_pts = np.vstack(tri) if tri else it.pts
+        # Without a grid GEOS 3.14 loses faces now and then where edges almost coincide.
+        it._geom = shapely.union_all([p if p.is_valid else shapely.make_valid(p) for p in it.polys],
+                                     grid_size=UNION_GRID_MM)
+        it.area = float(it._geom.area)
+        faces = shapely.union_all([shapely.Polygon(t) for t in tri], grid_size=UNION_GRID_MM) if tri else it._geom
+        rings = [np.asarray(r, dtype=float).reshape(-1, 2) for r in isl.get("outline") or []]
+        if not rings:
+            rings = [r.reshape(2, 2) for r in _ring_edges(faces)]
+        angle, w, h = _own_axis(rings, it.face_pts)
+        info.append({"faces": faces, "area": float(faces.area), "angle": angle, "rect": (max(w, h), min(w, h)),
+                     "folds": shapely.multilinestrings(np.reshape(folds.get(it.id, []), (-1, 2, 2)))})
+
+    def pose(it: Item, deg: float, r: float) -> list[np.ndarray]:
+        """Rasters (cell r) of the faces, of bands around the fold lines and of the footprint,
+        turned by ``deg`` and centred on the faces' box."""
+        P = _rotated(it.face_pts, deg)
+        mid = (P.min(0) + P.max(0)) / 2.0
+        return [_scan(_rotate_edges(_ring_edges(g), deg, mid), -POSE_CELLS * r, -POSE_CELLS * r, r,
+                      2 * POSE_CELLS, 2 * POSE_CELLS) for g in (info[it.index]["faces"], info[it.index]["folds"].buffer(2.0 * r), it.geom())]
+
+    def like(a: dict, b: dict, tol: float) -> bool:
+        return all(abs(p - q) <= tol * max(p, q) for p, q in zip(a["rect"], b["rect"]))
+
+    order = sorted(items, key=lambda it: (-round(info[it.index]["area"], 3), it.index))
+    firsts: list[Item] = []                      # first member of each family
+    for it in order:
+        me = info[it.index]
+        for f, ref in enumerate(firsts):
+            you = info[ref.index]
+            if like(me, you, FAMILY_TOL) and abs(me["area"] - you["area"]) <= FAMILY_TOL * max(me["area"], you["area"]):
+                it.family, it.kin = f, ref.kin
+                break
+        else:
+            it.family = it.kin = len(firsts)
+            for ref in firsts:
+                if ref.kin == ref.family and like(me, info[ref.index], KIN_TOL):
+                    it.kin = ref.kin
+                    break
+            firsts.append(it)
+        ref = firsts[it.kin]
+        if ref is it:
+            me["base"] = me["angle"]
+            continue
+        r = 1.5 * me["rect"][0] / (2 * POSE_CELLS)
+        want = pose(ref, info[ref.index]["base"], r)
+        turns = list(range(4))
+        for k in range(3):
+            miss = {q: int((pose(it, me["angle"] + 90.0 * q, r)[k] ^ want[k]).sum()) for q in turns}
+            near = min(miss.values()) + 2.0 * FAMILY_TOL * me["area"] / (r * r)
+            turns = [q for q in turns if miss[q] <= near]
+        q = turns[0]
+        me["base"] = me["angle"] + 90.0 * q
+
+    odd: dict[int, float] = {}                   # family -> turn for pieces that fit at none of the four
+    for it in order:
+        base = info[it.index]["base"]
+        it.axis = base
+
+        def cand(turn: float) -> Cand:
+            ang = round((base + turn) % 360.0, 6) % 360.0
+            P = _rotated(it.pts, ang)
+            w, h = (float(v) for v in P.max(0) - P.min(0))
+            return Cand(ang, w, h, 0, w <= pw + FIT_TOL_MM and h <= ph + FIT_TOL_MM, turn)
+
+        it.cands = [c for c in map(cand, (0.0, 90.0, 180.0, 270.0)) if c.fits]
+        if it.cands:
+            continue
+        if it.family in odd:                     # the same odd angle as the member before, if it fits
+            it.cands = [c for c in (cand(odd[it.family]), cand((odd[it.family] + 180.0) % 360.0)) if c.fits]
+        if not it.cands:
+            fine = _fine_search(it.hull, pw, ph)[0]
+            turn = round((fine.angle - base) % 360.0, 6) % 360.0
+            fine.turn = turn
+            it.cands = [fine]
+            if fine.fits:
+                odd[it.family] = turn
+                it.cands += [c for c in (cand((turn + 180.0) % 360.0),) if c.fits]
+
+
+def _turn_of(it: Item, rotation: float) -> float:
+    """Turn of a locked island, snapped to the turn it was meant to be."""
+    turn = (rotation - it.axis) % 360.0
+    for c in it.cands:
+        if abs((turn - c.turn + 180.0) % 360.0 - 180.0) <= 0.5:
+            return c.turn
+    return round(turn, 3)
+
+
+def _spot(pg: Page, s: Shape, rule: str, along: str, ctx: Ctx):
+    """Free cell (iy, jx) for s: next to a matching piece with the same turn, in line with it
+    (``along`` = "row" or "column" first), else by the page rule."""
+    peers = [c for c in pg.cells if c[1] == s.kin and c[2] == s.turn]
+    if not peers:
+        return pg.find(s, rule, ctx)
+    feas = pg.free(s, ctx)
+    if feas is None:
+        return None
+    r = ctx.grid.r
+    own = [c for c in peers if c[0] == s.family] or peers
+    rows, cols = {c[3] for c in peers}, {c[4] for c in peers}
+    for way in (("row", "column") if along == "row" else ("column", "row")):
+        view, here, there = (feas, s.fy, s.fx) if way == "row" else (feas.T, s.fx, s.fy)
+        size = s.w if way == "row" else s.h
+        cross = cols if way == "row" else rows
+        found = []
+        for line in sorted({c[3] if way == "row" else c[4] for c in own}):
+            k = line - here
+            if not 0 <= k < view.shape[0]:
+                continue
+            free = np.flatnonzero(view[k])
+            if not len(free):
+                continue
+            mates = np.array(sorted(c[4] if way == "row" else c[3] for c in peers
+                                    if (c[3] if way == "row" else c[4]) == line))
+            gap = np.abs(free[:, None] + there - mates[None, :]).min(1).astype(float)
+            both = np.isin(free + there, list(cross))
+            score = gap - np.where(both, 10.0 / r, 0.0)     # square the grid up when it is about as near
+            for i in np.lexsort((free, score))[:4]:
+                if gap[i] * r <= 1.5 * size + ctx.grid.pad:
+                    found.append((float(score[i]), line, int(free[i]), k))
+        for _, _, m, k in sorted(found):
+            iy, jx = (k, m) if way == "row" else (m, k)
+            if pg.clear(s, iy, jx):
+                return iy, jx
+    return pg.find(s, rule, ctx)
+
+
+def _add(pg: Page, s: Shape, pos: tuple, grid: Grid) -> None:
+    pg.put(s, *pos, grid)
+    pg.cells.append((s.family, s.kin, s.turn, pos[0] + s.fy, pos[1] + s.fx))
+    pg.key |= {(s.item, s.turn, *pos)}
+
+
+def _fill(pg: Page, items: list[Item], rest: tuple, turn: float, rule: str, along: str, ctx: Ctx, memo: dict):
+    """(members placed, page after): as many of ``rest`` as fit on the page with this turn."""
+    key = (pg.key, rest, turn, rule, along)
+    if key in memo:
+        return memo[key]
+    new, done, small = pg, [], []
+    for idx in rest:
+        s = next((s for s in items[idx].shapes if s.turn == turn and s.fit), None)
+        if s is None or (idx, turn) in new.full or any(s.w >= w and s.h >= h for w, h in small):
+            continue                             # no room, or no smaller than a sister without room
+        spot = (new.key, idx, turn, rule, along)
+        if spot not in ctx.spots:
+            ctx.spots[spot] = _spot(new, s, rule, along, ctx)
+        pos = ctx.spots[spot]
+        if pos is None:
+            small.append((s.w, s.h))
+            new.full |= {(idx, turn)}
+            continue
+        if new is pg:
+            new = pg.copy()
+        _add(new, s, pos, ctx.grid)
+        done.append(idx)
+    out = (tuple(done), new)
+    size = 5 * new.occ.nbytes if done else 0        # the page and its cached transform
+    if ctx.memo_bytes + size <= TIDY_MEMO_BYTES:
+        ctx.memo_bytes += size
+        memo[key] = out
+    return out
+
+
+def _tidy_run(items: list[Item], plan: list[tuple], base: list[Page], ctx: Ctx, memo: dict):
+    """Place group after group (a family or a part of one).  plan = [(members, mode)], mode =
+    (policy, along, rule, mix): policy "whole" takes the
+    page that holds most of the family, "first" the first page that holds any, "fresh" a new
+    page unless a used one holds them all; ``mix`` allows several turns of a family on a page."""
+    g = ctx.grid
+    pages = list(base)
+    usual: dict[int, float] = {}                 # kin -> turn chosen last
+
+    def options(p: int, pg: Page, rest: tuple, along: str, rule: str, mix: bool):
+        fam, kin = items[rest[0]].family, items[rest[0]].kin
+        used = {c[2] for c in pg.cells if c[0] == fam}
+        for turn in sorted({c.turn for i in rest for c in items[i].cands}):
+            if used and turn not in used and not mix:
+                continue
+            done, new = _fill(pg, items, rest, turn, rule, along, ctx, memo)
+            if done:
+                if len(rest) > 1:
+                    how = (round(_extent(new, g) / (g.pw * g.ph), 1),)
+                else:                            # a piece on its own: the turn that sits best under the page rule
+                    s, X, Y = new.auto[-1]
+                    how = _key(rule, s, X, Y)[:2]
+                yield ((-len(done), _loose(new, fam), turn != usual.get(kin, turn), p, how,
+                        _lean(items[done[0]], turn), turn), done, new)
+
+    for rest, (policy, *how) in plan:
+        while rest:
+            found = []
+            for p, pg in enumerate(pages):
+                if not pg.oversize:
+                    found += options(p, pg, rest, *how)
+                if found and policy == "first":
+                    break
+            best = min(found, key=lambda o: o[0], default=None)
+            if best is None or (policy == "fresh" and len(best[1]) < len(rest)):
+                blank = Page(len(pages) + 1, g)
+                fresh = min(options(len(pages), blank, rest, *how), key=lambda o: o[0], default=None)
+                if fresh is not None and (best is None or len(fresh[1]) > len(best[1])):
+                    best = fresh
+                    pages.append(blank)
+                elif best is None:               # no rotation fits the printable area: alone, lower-left corner
+                    blank.auto.append((items[rest[0]].shapes[0], g.x0, g.y0))
+                    blank.oversize = True
+                    pages.append(blank)
+                    rest = rest[1:]
+                    continue
+            key, done, new = best
+            pages[key[3]] = new
+            usual[items[done[0]].kin] = key[-1]
+            rest = tuple(i for i in rest if i not in done)
+    return _tidy_quality(pages, g), pages
+
+
+def _lean(it: Item, turn: float) -> float:
+    """Height of the faces' centre of area in their box, -0.5 to 0.5: a piece stands on its broad side."""
+    if turn not in it.lean:
+        P = _rotated(it.face_pts, it.axis + turn).reshape(-1, 3, 2) if len(it.face_pts) % 3 == 0 else None
+        if P is None:
+            it.lean[turn] = 0.0
+        else:
+            u, v = P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]
+            a = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
+            y = P[:, :, 1]
+            it.lean[turn] = round(float((a * y.mean(1)).sum() / a.sum() - (y.min() + y.max()) / 2) / float(np.ptp(y)), 2) + 0.0
+    return it.lean[turn]
+
+
+def _loose(pg: Page, fam: int) -> int:
+    """Pieces of the family on this page that are in line with none of the others."""
+    own = [c for c in pg.cells if c[0] == fam]
+    rows, cols = [c[3] for c in own], [c[4] for c in own]
+    return sum(len(own) > 1 and rows.count(c[3]) == 1 and cols.count(c[4]) == 1 for c in own)
+
+
+def _line_up(pg: Page, base: Page, ctx: Ctx) -> Page:
+    """Move pieces that are in line with none of their family to the nearest free cell where they are."""
+    first = len(pg.cells) - len(pg.auto)         # locked pieces come first and never move
+    for k in range(len(pg.auto) if len(pg.cells) >= len(pg.auto) else 0):
+        s = pg.auto[k][0]
+        me = pg.cells[first + k]
+        mates = [c for n, c in enumerate(pg.cells) if n != first + k and c[0] == me[0]]
+        if not mates or any(c[3] == me[3] or c[4] == me[4] for c in mates):
+            continue
+        spots = [(t, (c[3] - t.fy, c[4] - t.fx)) for (t, _, _), c in zip(pg.auto, pg.cells[first:])]
+        rest = base.copy()
+        for n, (t, pos) in enumerate(spots):
+            if n != k:
+                _add(rest, t, pos, ctx.grid)
+        feas = rest.free(s, ctx)
+        if feas is None:
+            continue
+        rows, cols = np.zeros((len(feas), 1), dtype=bool), np.zeros((1, feas.shape[1]), dtype=bool)
+        for c in mates:
+            if c[2] == s.turn and 0 <= c[3] - s.fy < rows.size:
+                rows[c[3] - s.fy] = True
+            if c[2] == s.turn and 0 <= c[4] - s.fx < cols.size:
+                cols[:, c[4] - s.fx] = True
+        iy, jx = np.nonzero(feas & (rows | cols))
+        way = np.hypot(iy - spots[k][1][0], jx - spots[k][1][1])
+        for i in np.argsort(way, kind="stable")[:4]:
+            pos = (int(iy[i]), int(jx[i]))
+            if way[i] * ctx.grid.r <= LINE_UP_MM and rest.clear(s, *pos):
+                new = base.copy()
+                for n, (t, old) in enumerate(spots):
+                    _add(new, t, pos if n == k else old, ctx.grid)
+                pg = new
+                break
+    return pg
+
+
+def _tidy_quality(pages: list[Page], g: Grid) -> tuple:
+    """Fewest pages, families on fewest pages, fewest turns inside families on a page, fewest
+    pieces out of line with the rest of their family on the page, fewest turns inside families
+    over all pages, compact pages."""
+    where: dict[int, set] = {}
+    turns: set = set()
+    loose = 0
+    for pg in pages:
+        for fam, _, turn, _, _ in pg.cells:
+            where.setdefault(fam, set()).add(pg.number)
+            turns.add((pg.number, fam, turn))
+        loose += sum(_loose(pg, fam) for fam in {c[0] for c in pg.cells})
+    spread = sum(len(p) - 1 for p in where.values())
+    mixed = len(turns) - len({t[:2] for t in turns})
+    n, last, total = _quality(pages, g)
+    poses = len({t[1:] for t in turns}) - len(where)
+    return n, spread, mixed, loose, poses, last, total
+
+
+def _family_orders(items: list[Item]) -> list[list[tuple]]:
+    """Orders of the families (tuples of positions in ``items``): largest pieces first, by box
+    and by true area, then the longest pieces, then the largest families."""
+    fams: dict[int, list] = {}
+    for k, it in enumerate(items):
+        fams.setdefault(it.family, []).append(k)
+    groups = [tuple(fams[f]) for f in sorted(fams)]                # families are numbered by piece size
+
+    def box(m):
+        c = min(items[m[0]].cands, key=lambda c: (c.w * c.h, c.angle))
+        return round(c.w * c.h, 3), round(max(c.w, c.h), 3)
+
+    out = [sorted(groups, key=lambda m: -box(m)[0]), groups,
+           sorted(groups, key=lambda m: -box(m)[1]),
+           sorted(groups, key=lambda m: -round(sum(items[k].area for k in m), 3))]
+    return [o for k, o in enumerate(out) if o not in out[:k]]
+
+
+def _tidy_search(items: list[Item], base: list[Page], ctx: Ctx, budget: float, best: tuple, plan: list):
+    """Every family order with every mode, then small seeded changes to the best plan found
+    (another mode for one group, a group moved, a family split in two), while the work budget
+    lasts.  ``best`` and ``plan`` come from coarser cells; returns the better ones."""
+    memo: dict = {}
+    orders = _family_orders(items)
+    tried = set()
+
+    def consider(new: list) -> None:
+        nonlocal best, plan
+        if tuple(new) in tried:
+            return
+        tried.add(tuple(new))
+        run = _tidy_run(items, new, base, ctx, memo)
+        if run[0][3] and run[0][:3] <= best[0][:3]:
+            pages = [pg if pg.oversize else _line_up(pg, base[k] if k < len(base) else Page(k + 1, ctx.grid), ctx)
+                     for k, pg in enumerate(run[1])]
+            run = _tidy_quality(pages, ctx.grid), pages
+        if run[0] <= best[0]:
+            best, plan = run, new
+
+    consider(plan)
+    for mode in TIDY_MODES:
+        for order in orders:
+            if ctx.ops > budget * TIDY_SHARE:
+                break
+            consider([(m, mode) for m in order])
+    rng = random.Random(SHUFFLE_SEED)
+    idle = 0
+    while ctx.ops <= budget and idle < TIDY_PATIENCE * len(items):
+        idle += 1
+        new = list(plan)
+        for _ in range(rng.randrange(1, 4)):
+            what, a = rng.randrange(5), rng.randrange(len(new))
+            members, mode = new[a]
+            if what < 2:
+                k = rng.randrange(4)
+                mode = mode[:k] + (rng.choice(TIDY_CHOICES[k]),) + mode[k + 1:]
+                new[a] = (members, mode)
+            elif what == 2 and len(members) > 1:
+                cut = rng.randrange(1, len(members))
+                new[a:a + 1] = [(members[:cut], mode), (members[cut:], mode)]
+            else:
+                new.insert(rng.randrange(len(new)), new.pop(a))
+        before = best[0]
+        consider(new)
+        if best[0] < before:
+            idle = 0
+    return best, plan
 
 
 # --------------------------------------------------------------------------
@@ -707,8 +1195,12 @@ def build_layout(unfold: dict, state: dict, unfold_hash: str, paper: str, margin
     pw, ph = x1 - x0, y1 - y0
     mx0, my0, mx1, my1 = common.printable_rect(paper, margin, furniture=False)
     items = _load_items(unfold)
-    for it in items:
-        it.cands = _candidates(it, pw, ph)
+    tidy = (unfold.get("settings") or {}).get("seam_source") == "parts"
+    if tidy:
+        _tidy_items(unfold, items, pw, ph)
+    else:
+        for it in items:
+            it.cands = _candidates(it, pw, ph)
     locked, warnings = _read_locks(state, items)
     pages_locked = max((lk["page"] for lk in locked.values()), default=0)
 
@@ -736,11 +1228,18 @@ def build_layout(unfold: dict, state: dict, unfold_hash: str, paper: str, margin
     n_pages = pages_locked
     if sub:
         locks = [(p["page"], page_geom(idx)) for idx, p in sorted(placed.items())]
-        pages = _pack_auto(sub, locks, (x0, y0, x1, y1), padding, pages_locked)
+        fixed = None
+        if tidy:
+            fixed = []
+            for idx, p in sorted(placed.items()):
+                it = items[idx]
+                corner = _rotated(it.face_pts, p["rotation"]).min(0) + (p["tx"], p["ty"])
+                fixed.append((p["page"], it.family, it.kin, _turn_of(it, p["rotation"]), float(corner[0]), float(corner[1])))
+        pages = _pack_auto(sub, locks, (x0, y0, x1, y1), padding, pages_locked, tidy=fixed)
         n_pages = max(n_pages, len(pages))
         for pg in pages:
             for s, X, Y in pg.auto:
-                put_auto(items[s.item], pg.number, s.angle, X, Y, oversize=pg.oversize)
+                put_auto(items[s.item], pg.number, s.angle, X + s.dx, Y + s.dy, oversize=pg.oversize)
 
         # Exact geometry is the judge: a placement failing it gets a page of its own.
         for idx in _exact_problems(items, placed, (x0, y0, x1, y1), padding, page_geom):

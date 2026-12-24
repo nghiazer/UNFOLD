@@ -30,7 +30,7 @@ Edge classes in `unfold.json`:
 - `seam`: cut, has a pair `P…` and a flap;
 - `boundary`: a boundary edge of an open mesh, with only one face, no pair and no flap.
 
-Reason an edge was cut (`cut_reason`): `tree` (cut naturally during unfolding), `overlap` (joining would overlap faces or leave no room for a flap), `page_size` (joining would exceed the paper size), `force_cut` (you asked for it), `non_manifold` (an edge with 3 or more faces).
+Reason an edge was cut (`cut_reason`): `tree` (cut naturally during unfolding), `overlap` (joining would overlap faces or leave no room for a flap), `page_size` (joining would exceed the paper size), `force_cut` (you asked for it), `non_manifold` (an edge with 3 or more faces), `uv_seam` / `material` (a UV seam or material boundary of the source model), `part` (border between two pieces, `--seams parts`), `dart` (short open cut inside a piece, `--seams parts`).
 
 A pair ID is issued once per edge and never reused, so `P007` is still `P007` after many edits.
 
@@ -69,7 +69,7 @@ Flags:
 
 `/prep` only runs when you call it. If you rerun it with different flags after editing, the mesh changes and `/unfold` reports `MESH_CHANGED` (see section 4).
 
-### `/unfold <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--seams auto|uv|material] [--reset]`
+### `/unfold <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--seams auto|uv|material|parts] [--reset]`
 
 Unfolds the mesh into 2D pieces measured in mm, chooses the cut lines, places the glue flaps, and determines mountain/valley folds. Produces `work/unfold.json` and `work/unfold_preview.png`.
 
@@ -78,12 +78,18 @@ Unfolds the mesh into 2D pieces measured in mm, chooses the cut lines, places th
 | `--height` | 150 | Model height along the Z axis, mm. Sets the scale |
 | `--flap-width` | 5 | Flap width, mm |
 | `--fold-threshold` | 3 | Fold angles (degrees) below this are treated as flat and not drawn |
-| `--seams` | `auto` | `uv` cuts along UV seams and material boundaries, `material` along material boundaries only |
+| `--seams` | `auto` | `uv` cuts along UV seams and material boundaries, `material` along material boundaries only, `parts` into whole, recognisable pieces |
 | `--reset` | | Delete all manual edits, keep the settings |
 
 Flags are saved in `state.json`. Rerunning `/unfold` without `--reset` **keeps** your edits.
 
 Reading the result: `islands` (number of pieces), `seam_pairs` (number of glue pairs), `folds` (number of mountain/valley/flat folds), `max_edge_error_mm` (must be approximately 0), `overlap_cuts` (number of edges that had to be cut because of overlap), and the warnings.
+
+**Whole parts (`--seams parts`).** Choose it when you want many whole, recognisable pieces like a hand-made pattern, with no long slits and with artwork staying in one piece. It gives more pieces and pages than `auto`, which remains the default and suits you if you want the fewest pieces. A larger `--height` helps: big whole pieces need room, and small flaps get easier.
+
+- It works with and without UVs; with UVs, pieces stay inside the UV seams and material boundaries. A stale or invalid `uv_source.json` gives `NO_UV`: run `/prep` again.
+- The result adds `parts`: `planned` (pieces planned), `darts` (short open cuts inside pieces), `uv` (whether UVs were used). `/model-status` shows it too.
+- `/edit-seam … join` can still join two parts by hand; `auto` restores the planned part.
 
 ### `/edit-seam <name> <cut|join|auto> <edge_id>`
 
@@ -114,6 +120,7 @@ Flaps are placed automatically so they do not cover faces or other flaps: the ot
 
 Packs pieces onto pages by their true shape (a small piece may sit in a concave part of a large one), using the fewest pages first and then the most compact layout. Produces `work/layout.json` and `work/page_NN.png`.
 
+- After `/unfold --seams parts`, pieces are set straight and matching pieces are kept together, automatically; no extra flag. `/edit-layout` locks still win.
 - The default margin is 10 mm. A 12 mm strip at the bottom of the page is reserved for the 50 mm ruler, the page label and (on page 1) the legend; automatically placed pieces are never put there.
 - Minimum gap between two pieces: `padding_mm` (default 4 mm).
 - Changing the paper size or margin may rerun `/unfold`; edits are still kept.
@@ -158,6 +165,7 @@ The stage reached (`new`, `prepared`, `unfolded`, `packed`, `exported`), the num
 | Situation | What to do |
 |---|---|
 | Too many small pieces | Ask Claude to use the `unfolder-optimizer` agent ("reduce the number of pieces for project X"): it tries joining edges one at a time, keeps good changes, reverts bad ones, up to 15 steps |
+| Pieces are long, winding or hard to recognise | `/unfold <name> --seams parts` (more pieces and pages); a larger `--height` helps |
 | A cut line runs across a visible area (face, chest…) | `/edit-seam <name> join <E…>` there, then `cut` a less visible edge (back, bottom) |
 | A flap covers a face | `/edit-flap <name> flip <P…>`; if it still overlaps, change the cut line with `/edit-seam` |
 | A flap is too small to glue | Increase `--height` or `--flap-width` in `/unfold`; or join that edge if possible |
@@ -200,7 +208,7 @@ An error (`"ok": false`) stops the command and changes nothing. A warning lets y
 | `FLAT_MODEL` | unfold | The model has no height along Z; try `/prep <name> --up y` |
 | `BLENDER_NOT_FOUND`, `BLENDER_FAILED` | prep with the Blender decimator | Leave out `--decimator blender`/`--blender` to use the built-in one |
 | `BAD_DECIMATE` | prep | Check the number and the decimation flags |
-| `NO_UV` | unfold `--seams uv\|material`, edit-artwork, export | The model has no usable UVs: rerun `/prep`, or use `--seams auto` / turn artwork off |
+| `NO_UV` | unfold `--seams uv\|material\|parts`, edit-artwork, export | The model has no usable UVs: rerun `/prep`, or use `--seams auto` / turn artwork off. With `--seams parts` it only means stale or invalid UV data: rerun `/prep` |
 | `BAD_SETTING` | edit-artwork | Use a value within the range in the message |
 | `DECIMATE_LIMITED` (warning) | prep | Stopped above the target; the message says when `--drop-uv` would go further |
 | `UV_RELEASED` (warning) | prep | UVs of untextured materials were given up; they keep their flat colour |

@@ -55,7 +55,7 @@ Each script prints exactly one JSON object to stdout (`ok`, `summary`, `warnings
 
 1. `/new-model <name> <path_3d>`: create the project, copy the file into `input/`.
 2. `/prep <name>`: normalise the mesh, report complexity (agent `mesh-inspector`). `--decimate N` reduces faces (built in, keeps UVs).
-3. `/unfold <name> [--height 150] [--flap-width 5] [--fold-threshold 3] [--seams auto|uv|material] [--reset]`: unfold, then look at `work/unfold_preview.png`. `--seams uv` cuts along UV seams and material boundaries (needs a source file with UVs; pieces are tidier when the UVs are split tidily); default is `auto`.
+3. `/unfold <name> [--height 150] [--flap-width 5] [--fold-threshold 3] [--seams auto|uv|material|parts] [--reset]`: unfold, then look at `work/unfold_preview.png`. `--seams uv` cuts along UV seams and material boundaries (needs a source file with UVs; pieces are tidier when the UVs are split tidily). `--seams parts` makes many whole, recognisable pieces like a hand-made pattern (with or without UVs; more pieces and pages); default is `auto` (fewest pieces).
 4. Refine (repeat as needed, one change at a time):
    - `/edit-seam <name> <cut|join|auto> <edge_id>`
    - `/edit-flap <name> <flip|hide|show> <pair_id>`

@@ -13,6 +13,8 @@ Commands (from the repo root, Windows uses `.venv/Scripts/python.exe`):
 - `scripts/project.py artwork <name> on|off [--dpi N] [--bleed MM]`: texture under the line work on pages and export (skill `artwork-print`). Run the export again after switching.
 - `scripts/project.py qa <name>` → `{"pass", "issues":[…,"suggestion"]}`.
 
+Tidy pages: after `/unfold --seams parts`, packing sets pieces straight and keeps matching pieces together, automatically (no extra flag); `/edit-layout` locks still win.
+
 `layout.json`: `pages[]` (`islands`, `fill_ratio`), `placements[]` (`island`, `page`, `rotation`, `x`, `y`, `w`, `h`, `locked`). Warnings: `OUT_OF_MARGIN`, `ISLAND_OVERLAP`, `LOCK_STALE`; preview/print: `LABEL_OMITTED`, `TEXTURE_MISSING`. QA error `ISLAND_TOO_THIN`: a piece too narrow to fold or label. QA suggestions that were not tried in memory are worded as conditional. A locked piece is kept even with warnings.
 
 Print standards: `.claude/rules/print-standards.md`. Preview and print share one drawing source, so they cannot disagree.

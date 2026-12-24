@@ -106,11 +106,14 @@ The output mesh keeps its source units; only choosing `--height` at the unfold s
 5. Flaps are placed as if there were no flap overrides, and the flip/hide is applied afterwards. When a flap overlaps, the order of attempts is: switch sides, shrink down to 2 mm, angle each side edge around the obstacle (up to 1 mm high, the tip always ≥ 30 % of the base). If nothing works: an edge ≤ 10 mm gets its flap hidden automatically (`FLAP_AUTO_HIDDEN`), a longer edge keeps the smallest size and reports `FLAP_OVERLAP`.
 6. Fold sign: for a face with outward normal n1, a point p on the shared edge and the neighboring face's centroid c2, `dot(c2 − p, n1) < 0` is a mountain fold and `> 0` is a valley fold; an angle below the threshold is flat and not drawn.
 
+Seam modes (`--seams`): `auto` (default) is the search above. `uv` and `material` first cut along the source model's UV seams and material boundaries. `parts` replaces the search with a planner that merges faces into whole parts, never across a kept UV seam or material boundary when the model has UVs: pieces close along their borders, with at most short open cuts (darts).
+
 ### `pack_layout.py`: page packing
 
 - The footprint of a piece is its triangles plus the flaps currently shown. Pieces are nested by their true shape: `padding_mm` is the minimum distance between two polygons, and bounding boxes are allowed to overlap.
 - Each page is a square-cell grid (0.5 mm when the compute budget allows, coarser for large models). The cell grid is made conservative, so a free spot on the grid is also free geometrically. All free positions of a piece on a page are computed with one FFT correlation.
 - Rotation angles tried: 0/90/180/270, the four angles of the smallest bounding rectangle, the four angles that align the longest edge of the convex hull with the page axes; a finer search if none fits.
+- With `--seams parts`, unlocked pieces are turned only to sit straight on the page (another angle only if a piece fits no other way), and matching pieces are placed together. Locks still win.
 - Greedy first-fit across pages, with a few orderings and placement rules inside a deterministic budget; picks the fewest pages, then the most compact. The final positions are re-checked with exact geometry (shapely). A rerun gives identical bytes.
 
 ### `render_preview.py` and `export_print.py`: drawing and export
