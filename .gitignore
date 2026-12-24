@@ -4,9 +4,7 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .claude/settings.local.json
-# Regenerable per-project artefacts; input/ and state.json stay tracked
+# Regenerable per-project intermediates; input/, state.json and output/ stay tracked
 projects/*/work/
-projects/*/output/
 # The demo project is kept in full as a worked example
 !projects/demo_l_shape/work/
-!projects/demo_l_shape/output/

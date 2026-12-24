@@ -529,6 +529,8 @@ def cmd_status(name: str) -> dict:
                     reasons.append(f"{key}: {us[key]} → {s.get(key)}")
             if "paper" in us and str(us["paper"]).lower() != str(s.get("paper")).lower():
                 reasons.append(f"paper: {us['paper']} → {s.get('paper')}")
+            if us.get("seam_source", "auto") != s.get("seam_source", "auto"):
+                reasons.append(f"seam_source: {us.get('seam_source', 'auto')} → {s.get('seam_source', 'auto')}")
             if reasons:
                 add_stale(paths.unfold, "; ".join(reasons))
             else:
@@ -634,6 +636,7 @@ def cmd_status(name: str) -> dict:
         "islands": len(unfold.get("islands", [])) if unfold else 0,
         "pairs": len(unfold.get("pairs", [])) if unfold else 0,
         "faces": (unfold.get("stats") or {}).get("faces") if unfold else report.get("faces"),
+        "seam_source": s.get("seam_source", "auto"),
         "overrides": {"edges": len(ov["edges"]), "flaps": len(ov["flaps"]), "islands": len(ov["islands"]), "stale_locks": stale_locks},
         "mesh_changed": mesh_changed,
         "stale": stale,
@@ -641,6 +644,9 @@ def cmd_status(name: str) -> dict:
         "next_step": next_step,
         "ready_to_print": ready,
     }
+    charts = (unfold.get("stats") or {}).get("charts") if unfold else None
+    if charts:
+        summary["charts"] = {k: charts.get(k) for k in ("source", "merged", "released_seams")}
     if ready:
         summary["message"] = "Bản mẫu đã sẵn sàng để in (in ở 100%, đo thước 50 mm sau khi in)."
     files = [paths.rel(getattr(paths, k)) for k, v in have.items() if v]
@@ -685,6 +691,7 @@ def cmd_show(name: str, what: list[str], show_all: bool = False, offset: int = 0
         return {
             "kind": "pair", "id": p["id"], "edge": p.get("edge"), "fold": p.get("fold"),
             "angle_deg": _r(p.get("angle_deg")), "length_mm": _r(p.get("length_mm")), "islands": pair_islands(p),
+            "cut_reason": (edges.get(p.get("edge")) or {}).get("cut_reason"),
             "flap": {
                 "island": fl.get("island"), "hidden": fl.get("hidden"), "flipped": fl.get("flipped"),
                 "height_mm": _r(fl.get("height_mm")), "overlaps": fl.get("overlaps", []),

@@ -51,7 +51,7 @@ Mỗi script in đúng một object JSON ra stdout (`ok`, `summary`, `warnings`,
 
 1. `/new-model <ten> <duong_dan_3d>`: tạo project, sao chép file vào `input/`.
 2. `/prep <ten>`: chuẩn hoá lưới, báo độ phức tạp (agent `mesh-inspector`).
-3. `/unfold <ten> [--height 150] [--flap-width 5] [--fold-threshold 3] [--reset]`: trải phẳng, xem `work/unfold_preview.png`.
+3. `/unfold <ten> [--height 150] [--flap-width 5] [--fold-threshold 3] [--seams auto|uv|material] [--reset]`: trải phẳng, xem `work/unfold_preview.png`. `--seams uv` cắt theo đường nối UV và ranh giới vật liệu (cần file gốc có UV; mảnh gọn hơn khi UV được chia gọn), mặc định `auto`.
 4. Tinh chỉnh (lặp lại tuỳ ý, mỗi lần một thay đổi):
    - `/edit-seam <ten> <cut|join|auto> <edge_id>`
    - `/edit-flap <ten> <flip|hide|show> <pair_id>`

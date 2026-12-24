@@ -14,6 +14,9 @@ Contract: docs/CONTRACT.md sections 1-4, 6, 10.  Outline of the method:
 4. Edge overrides rebuild only the islands they touch; all others keep their coordinates.
 5. Flaps are placed as if there were no flap overrides ("automatic choice"), then flips
    and hides are applied, moving a neighbour only when unavoidable.
+6. settings.seam_source "uv" / "material" (contract 6a): UV seams and material boundaries
+   from work/uv_source.json split the mesh into charts, small charts are merged into a
+   neighbour, and step 3 runs with the kept seams excluded; small leftovers are rescued.
 
 Islands are written in an orientation in which they already fit the printable area,
 and that orientation depends only on the faces, never on the flap overrides.
@@ -59,6 +62,10 @@ DODGE_STEEP_DEG = 90.0        # steepest side a dodging flap may use at its unbl
 AUTO_HIDE_EDGE_MM = 10.0      # a seam this short with no room on either side is glued edge to edge
 CACHE_NAME = "unfold_cache.json"
 FOLD_NAMES = ("mountain", "valley", "flat")
+SEAM_SOURCES = ("auto", "uv", "material")
+UV_TOL = 1e-4                 # UV units: corners closer than this are the same texture point
+SMALL_CHART_FACES = 3         # a UV/material chart with fewer faces than this is merged into a neighbour
+SMALL_CHART_MM2 = 150.0       # ... and so is one with less paper area than this
 
 _GRID = np.radians(np.arange(0.0, 90.0, 2.0))
 
@@ -750,7 +757,8 @@ def _grow(B: Builder, order: np.ndarray, mode: str) -> None:
             B.try_edge(e)
         return
     # Prim-like: finish one island before starting the next
-    n_flat = int((geo.angle[order] < COPLANAR_DEG).sum())
+    cop = geo.angle[order] < COPLANAR_DEG
+    n_flat = len(order) if cop.all() else int(np.argmin(cop))       # the coplanar edges in front
     for e in order[:n_flat].tolist():
         B.try_edge(e)
     rank = _rank_of(geo, order)
@@ -830,11 +838,45 @@ def _dissolve(B: Builder, rank: np.ndarray, limit: int) -> None:
             failed.add(tuple(sorted(faces.tolist())))
 
 
+def _rescue_small(B: Builder, kept: dict[int, str]) -> list[int]:
+    """Join islands still too small after unfolding the charts (seam modes only).
+
+    A small chart whose released seams could not be joined, or a scrap that the overlap
+    cuts left over, is joined to any neighbouring island, across a kept source seam if
+    need be: UV seams before material boundaries, then long flat edges.  Overlap and page
+    checks as for every merge.  Returns the edges joined, in order.
+    """
+    geo = B.geo
+    fe = geo.table.face_edges
+    done: list[int] = []
+    failed: set[int] = set()
+    while True:
+        todo = sorted((round(float(geo.area3[m].sum()), 6), len(m), int(m.min()), c) for c, m in B.members.items()
+                      if c not in failed and (len(m) < SMALL_CHART_FACES or geo.area3[m].sum() < SMALL_CHART_MM2))
+        if not todo:
+            return done
+        c = todo[0][3]
+        cand = sorted(
+            (kept.get(e) == "material", -round(geo.edge_len(e) * (1.0 - geo.angle[e] / 180.0), 6), e, f)
+            for f in B.members[c].tolist() for i in range(3)
+            for e, g in [(int(fe[f, i]), int(geo.nbr_f[f, i]))] if g >= 0 and int(B.comp[g]) != c)
+        joined = None
+        for B.max_dead in (0, 3):
+            joined = next((e for *_, e, f in cand if B.try_edge(e, move_face=f)), None)
+            if joined is not None:
+                break
+        if joined is None:
+            failed.add(c)
+        else:
+            done.append(joined)
+
+
 def _cut_length(B: Builder) -> float:
     return math.fsum(B.geo.edge_len(e) for e in range(len(B.geo.table.ids)) if not B.is_joined(e))
 
 
-def _refine(B: Builder, edges: np.ndarray, weight: np.ndarray, target: int, budget: int) -> None:
+def _refine(B: Builder, edges: np.ndarray, weight: np.ndarray, target: int, budget: int,
+            late: np.ndarray | None = None) -> None:
     """Simulated annealing on the contract's score: loosen a patch of faces and grow it again.
 
     Pairs without room for any flap stand in for overlapping flaps here.  ``budget`` counts
@@ -881,7 +923,8 @@ def _refine(B: Builder, edges: np.ndarray, weight: np.ndarray, target: int, budg
             mine = np.unique(fe[faces])
             mine = mine[usable[mine]]
             noise = weight[mine] + (0.1, 0.3, 1.0)[int(rng.integers(3))] * rng.random(len(mine))
-            order = mine[np.lexsort((mine, -np.round(noise, 9), ~coplanar[mine]))]
+            keys = (mine, -np.round(noise, 9), ~coplanar[mine])
+            order = mine[np.lexsort(keys if late is None else (*keys, late[mine]))]
             B.max_dead = (0, 0, 1, 2, 3)[int(rng.integers(5))]
             for e in order.tolist():
                 if not B.same_island(e):
@@ -910,19 +953,28 @@ def _flap_trouble(B: Builder, threshold: float) -> int:
     return sum(1 for fl in placer.placed.values() if fl.overlaps) + len(placer.auto_hidden)
 
 
-def solve_base(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, threshold: float):
+def solve_base(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, threshold: float,
+               excluded: frozenset = frozenset(), late: frozenset = frozenset()):
     """Best pattern without edge overrides: (strategy name, builder, edge order).
 
     Score (contract section 6): islands + 0.25 x overlapping flaps, then cut length.  Every
     strategy runs twice: growing freely, and refusing merges that take away the last room
     for a flap ("_room").  One pattern is improved by annealing; the best few are then
-    compared with their flaps really placed.
+    compared with their flaps really placed.  ``excluded`` edges (source seams that stay
+    cut) are never joined: each chart is unfolded on its own.  ``late`` edges (released source
+    seams) come after all others in every order, so that a cycle is closed there and the cut
+    stays on the seam.
     """
     G = dual_graph(geo)
+    if excluded:
+        G.remove_edges_from([(geo.table.edge_faces[e][0][0], geo.table.edge_faces[e][1][0], e)
+                             for e in sorted(excluded)])
     edges = np.array(sorted(k for _, _, k in G.edges(keys=True)), dtype=np.int64)
     floor = nx.number_connected_components(G)
     barred = [p for e, ps in enumerate(geo.pairings) if not geo.joinable[e] for p in ps]
     coplanar = geo.angle[edges] < COPLANAR_DEG
+    is_late = np.zeros(len(geo.table.ids), dtype=bool)
+    is_late[sorted(late)] = True
     found = []
 
     def offer(name, B, order):
@@ -931,7 +983,8 @@ def solve_base(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, thresho
 
     count = _strategy_count(geo.m)
     for n, (name, weight, mode) in enumerate(_strategies(geo, G, edges, count)):
-        order = edges[np.lexsort((edges, -np.round(weight, 9), ~coplanar))]
+        keys = (edges, -np.round(weight, 9), ~coplanar)
+        order = edges[np.lexsort((*keys, is_late[edges]) if late else keys)]
         for max_dead in (None, 0):
             B = Builder(geo, sheet, X0, barred, weld, max_dead)
             _grow(B, order, mode)
@@ -953,7 +1006,7 @@ def solve_base(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, thresho
         weight[edges] = 1.0 - geo.angle[edges] / 180.0 + 0.3 * ln / ln.max()
         B = copy.copy(start)
         B.restore(start.snapshot())
-        _refine(B, edges, weight, target, min(REFINE_ATTEMPTS, 80 * len(edges)))
+        _refine(B, edges, weight, target, min(REFINE_ATTEMPTS, 80 * len(edges)), is_late if late else None)
         offer(name + "+refine", B, order)
         found.sort(key=lambda t: t[0])
     best = None
@@ -1071,6 +1124,141 @@ def _force_joins(B: Builder, joins: list[int]) -> None:
             {"edge": ids[e], "forced_edges": forced_ids,
              "printable_mm": [round(B.sheet.w, 3), round(B.sheet.h, 3)]},
         )
+
+
+# --------------------------------------------------------------------------
+# Seams from the source model: UV charts and material boundaries
+# --------------------------------------------------------------------------
+
+def _no_uv(mode: str, reason: str) -> UnfoldError:
+    why = {
+        "missing": "không có work/uv_source.json (file gốc không có UV, hoặc UV đã bị bỏ khi giảm mặt --decimate)",
+        "stale": "work/uv_source.json không khớp normalized.obj hiện tại (hãy chạy lại /prep)",
+        "invalid": "work/uv_source.json bị hỏng hoặc sai cấu trúc (hãy chạy lại /prep)",
+    }[reason]
+    return UnfoldError(
+        "NO_UV",
+        f"Không cắt theo {'UV' if mode == 'uv' else 'vật liệu'} được: {why}. "
+        "Dùng --seams auto để trải tự động.",
+        {"seam_source": mode, "reason": reason},
+    )
+
+
+def source_seams(geo: Geometry, uv_data: dict | None, mesh_hash: str, mode: str) -> dict[int, str]:
+    """Joinable edges the source model already cuts: edge -> "uv_seam" | "material".
+
+    Material boundary: the two faces use different materials.  UV seam (mode "uv" only):
+    the two faces give a shared corner different UVs (beyond UV_TOL), or only one of them
+    has UVs.  Faces missing from uv_source.json have no UV and material -1.
+    """
+    if uv_data is None:
+        raise _no_uv(mode, "missing")
+    if not isinstance(uv_data, dict) or not isinstance(uv_data.get("faces"), list):
+        raise _no_uv(mode, "invalid")
+    if uv_data.get("mesh_hash") != mesh_hash:
+        raise _no_uv(mode, "stale")
+    uv = np.zeros((geo.m, 3, 2))
+    mat = np.full(geo.m, -1, dtype=np.int64)
+    has = np.zeros(geo.m, dtype=bool)
+    try:
+        for rec in uv_data["faces"]:
+            f = int(rec["face"])
+            t = np.asarray(rec["uv"], dtype=float)
+            if not 0 <= f < geo.m or t.shape != (3, 2) or not np.isfinite(t).all():
+                raise ValueError(f)
+            uv[f], mat[f], has[f] = t, int(rec["material"]), True
+    except (KeyError, TypeError, ValueError):
+        raise _no_uv(mode, "invalid") from None
+    out: dict[int, str] = {}
+    for e in np.flatnonzero(geo.joinable).tolist():
+        (f, i), (g, j) = geo.table.edge_faces[e]
+        if mat[f] != mat[g]:
+            out[e] = "material"
+        elif mode == "uv" and (has[f] != has[g] or has[f] and max(
+                float(np.abs(uv[f, i] - uv[g, (j + 1) % 3]).max()),
+                float(np.abs(uv[f, (i + 1) % 3] - uv[g, j]).max())) > UV_TOL):
+            out[e] = "uv_seam"        # joinable: f's corner i is g's corner j+1 and vice versa
+    return out
+
+
+def plan_charts(geo: Geometry, src: dict[int, str], small_faces: int = SMALL_CHART_FACES,
+                small_area: float = SMALL_CHART_MM2) -> tuple[frozenset, dict]:
+    """Charts and which source seams stay cut.  Returns (edges kept cut, stats).
+
+    Charts are the faces connected across joinable edges that are not source seams.  A chart
+    with fewer than ``small_faces`` faces or less than ``small_area`` mm2 is merged into one
+    neighbour, smallest first, by releasing the seams between the two: the neighbour across
+    UV seams only if there is one (material boundaries stay cut when possible), then the
+    longest and flattest common border.  Merged charts may merge again while still small.
+    Released seams are ordinary joinable edges for the solver, which joins them only if the
+    pieces do not overlap and still fit the page; one neighbour only, so a small chart never
+    bridges two large ones.
+    """
+    parent = list(range(geo.m))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        a, b = find(a), find(b)
+        if a != b:
+            parent[max(a, b)] = min(a, b)
+
+    for e in np.flatnonzero(geo.joinable).tolist():
+        if e not in src:
+            union(geo.table.edge_faces[e][0][0], geo.table.edge_faces[e][1][0])
+    chart = [find(f) for f in range(geo.m)]
+    faces_of: dict[int, int] = {}
+    area_of: dict[int, float] = {}
+    for f in range(geo.m):
+        faces_of[chart[f]] = faces_of.get(chart[f], 0) + 1
+        area_of[chart[f]] = area_of.get(chart[f], 0.0) + float(geo.area3[f])
+    n_charts = len(faces_of)
+    border: dict[tuple[int, int], list[int]] = {}
+    for e in sorted(src):
+        a, b = chart[geo.table.edge_faces[e][0][0]], chart[geo.table.edge_faces[e][1][0]]
+        if a != b:
+            border.setdefault((min(a, b), max(a, b)), []).append(e)
+
+    released: set[int] = set()
+    stuck: set[int] = set()
+    while True:
+        small = sorted((round(area_of[c], 6), faces_of[c], c) for c in faces_of
+                       if c not in stuck and (faces_of[c] < small_faces or area_of[c] < small_area))
+        if not small:
+            break
+        c = small[0][2]
+        cand: dict[int, list[int]] = {}
+        for (a, b), es in border.items():
+            ra, rb = find(a), find(b)
+            if ra != rb and c in (ra, rb):
+                cand.setdefault(rb if ra == c else ra, []).extend(es)
+        best = None
+        for h, es in sorted(cand.items()):
+            uv_only = [e for e in es if src[e] == "uv_seam"]
+            use = uv_only or es
+            weight = math.fsum(geo.edge_len(e) * (1.0 - geo.angle[e] / 180.0) for e in use)
+            key = (not uv_only, -round(weight, 6), h)
+            if best is None or key < best[0]:
+                best = (key, h, use)
+        if best is None:
+            stuck.add(c)            # a body made of one small chart: nothing to merge with
+            continue
+        h = best[1]
+        released.update(best[2])
+        union(c, h)
+        r = find(c)
+        for d in (c, h):
+            if d != r:
+                faces_of[r] += faces_of.pop(d)
+                area_of[r] += area_of.pop(d)
+                if d in stuck:
+                    stuck.discard(d)
+    kept = frozenset(e for e in src if e not in released)
+    return kept, {"source": n_charts, "merged": len(faces_of), "released_seams": len(released)}
 
 
 # --------------------------------------------------------------------------
@@ -1709,11 +1897,19 @@ def _cut_pairs(B: Builder) -> list[tuple[str, int, tuple]]:
     ]
 
 
-def automatic_solution(geo: Geometry, sheet: Sheet, threshold: float) -> dict:
-    """Islands and flaps without any override, as plain JSON data (exact floats)."""
+def automatic_solution(geo: Geometry, sheet: Sheet, threshold: float, excluded: frozenset = frozenset(),
+                       late: frozenset = frozenset(), kept: dict | None = None) -> dict:
+    """Islands and flaps without any override, as plain JSON data (exact floats).
+
+    ``kept`` (seam modes only): kept source seams -> kind; small islands may still be joined
+    across them, and those edges are appended to the order so that edits rebuild them.
+    """
     X0 = _face_points(geo.flat, geo.side_len, sheet)
     for weld in (WELD_MM, STRICT_MM):
-        strategy, B, order = solve_base(geo, sheet, X0, weld, threshold)
+        strategy, B, order = solve_base(geo, sheet, X0, weld, threshold, excluded, late)
+        if kept is not None:
+            extra = [e for e in _rescue_small(B, kept) if e in kept]     # released ones are in the order
+            order = np.concatenate([order, np.array(extra, dtype=np.int64)])
         welded = _weld(B)
         if not any(_overlapping(B.X[:, :3], m) for m in B.members.values()):
             break                   # otherwise a hairline overlap was real: solve again without tolerance
@@ -1785,10 +1981,23 @@ def _number(settings: dict, key: str, allow_zero: bool) -> float:
     return v
 
 
+def _seam_source(settings: dict) -> str:
+    mode = settings.get("seam_source", "auto")
+    if mode not in SEAM_SOURCES:
+        raise UnfoldError("BAD_SETTING", f"Giá trị seam_source không hợp lệ: {mode!r} (auto, uv hoặc material).",
+                          {"setting": "seam_source"})
+    return mode
+
+
 def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str,
-            cache: Path | None = None) -> dict:
-    """Build the unfold.json object.  Allocates pair IDs in ``state`` (a private copy)."""
+            cache: Path | None = None, uv_source: dict | None = None) -> dict:
+    """Build the unfold.json object.  Allocates pair IDs in ``state`` (a private copy).
+
+    ``uv_source``: contents of work/uv_source.json, needed when settings.seam_source is
+    "uv" or "material".
+    """
     st = state["settings"]
+    seam_mode = _seam_source(st)
     height = _number(st, "height_mm", False)
     flap_w = _number(st, "flap_width_mm", False)
     threshold = _number(st, "fold_threshold_deg", True)
@@ -1810,6 +2019,20 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
     sheet = Sheet(x1 - x0, y1 - y0, flap_w)
     warnings: list[dict] = []
 
+    # ---- seams from the source model (uv / material): charts cut apart, small ones merged ----
+    src: dict[int, str] = {}
+    excluded: frozenset = frozenset()
+    chart_stats = None
+    if seam_mode != "auto":
+        src = source_seams(geo, uv_source, mesh_hash, seam_mode)
+        excluded, chart_stats = plan_charts(geo, src)
+        if not src:
+            warnings.append(warn(
+                "NO_SOURCE_SEAMS",
+                ("Mô hình chỉ có một vật liệu (không có ranh giới vật liệu giữa hai mặt kề nhau)"
+                 if seam_mode == "material" else "UV của mô hình không có đường nối nào")
+                + "; kết quả giống --seams auto."))
+
     cuts: set[int] = set()
     joins: list[int] = []
     edge_over = state["overrides"].get("edges") or {}
@@ -1828,11 +2051,14 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
 
     # ---- islands: the automatic solution, then the edge overrides on top of it ----
     key = {"mesh_hash": mesh_hash, "code": _code_version(), "height_mm": height, "flap_width_mm": flap_w,
-           "fold_threshold_deg": threshold, "paper": st["paper"], "margin_mm": margin}
+           "fold_threshold_deg": threshold, "paper": st["paper"], "margin_mm": margin, "seam_source": seam_mode}
+    if seam_mode != "auto":
+        key["kept_seams"] = _digest(sorted(excluded))
 
     def solve():
         _check_single_faces(geo, sheet, height)
-        return automatic_solution(geo, sheet, threshold)
+        return automatic_solution(geo, sheet, threshold, excluded, frozenset(src) - excluded,
+                                  None if seam_mode == "auto" else {e: src[e] for e in excluded})
 
     base = cached_solution(cache, key, solve)
     X0 = _face_points(geo.flat, geo.side_len, sheet)
@@ -1952,6 +2178,8 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
                 reason = "non_manifold"
             elif e in cuts:
                 reason = "force_cut"
+            elif e in src:
+                reason = src[e]
             elif isl_of[fs[0][0]] == isl_of[fs[1][0]]:
                 reason = "tree"
             else:
@@ -2014,16 +2242,22 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
                                  edge=ids[e], pair=pair_ids[p], island=isl.id))
 
     area2 = _cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) / 2
+    settings_out = {"height_mm": height, "flap_width_mm": flap_w, "fold_threshold_deg": threshold,
+                    "paper": st["paper"], "margin_mm": margin}
+    stats = {
+        "faces": geo.m, "islands": len(islands), "seam_pairs": len(pairs_out), "folds": folds,
+        "area_3d_mm2": math.fsum(geo.area3.tolist()), "area_2d_mm2": math.fsum(area2.tolist()),
+        "max_edge_error_mm": max_err, "cut_length_mm": math.fsum(cut_lengths),
+        "strategy": base["strategy"], "overlap_cuts": int(overlap_cuts),
+    }
+    if seam_mode != "auto":         # absent = auto, so auto output stays as it always was
+        settings_out["seam_source"] = seam_mode
+        stats["charts"] = {**chart_stats, "small_faces": SMALL_CHART_FACES, "small_area_mm2": SMALL_CHART_MM2}
+        stats["source_cuts"] = sum(1 for r in edges_out if r["cut_reason"] in ("uv_seam", "material"))
     return {
         "version": 1, "mesh_hash": mesh_hash, "scale": scale,
-        "settings": {"height_mm": height, "flap_width_mm": flap_w, "fold_threshold_deg": threshold,
-                     "paper": st["paper"], "margin_mm": margin},
-        "stats": {
-            "faces": geo.m, "islands": len(islands), "seam_pairs": len(pairs_out), "folds": folds,
-            "area_3d_mm2": math.fsum(geo.area3.tolist()), "area_2d_mm2": math.fsum(area2.tolist()),
-            "max_edge_error_mm": max_err, "cut_length_mm": math.fsum(cut_lengths),
-            "strategy": base["strategy"], "overlap_cuts": int(overlap_cuts),
-        },
+        "settings": settings_out,
+        "stats": stats,
         "islands": [
             {
                 "id": isl.id, "faces": isl.faces.tolist(), "area_mm2": isl.area, "anchor_deg": _anchor_deg(P, isl),
@@ -2047,7 +2281,7 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
 # --------------------------------------------------------------------------
 
 def run(name: str, state: dict | None = None, *, height=None, flap_width=None, fold_threshold=None,
-        paper=None, margin=None, reset: bool = False) -> dict:
+        paper=None, margin=None, reset: bool = False, seams: str | None = None) -> dict:
     """Unfold a project.  A failure leaves state.json and unfold.json untouched.
 
     When ``state`` is given it is used instead of state.json and, on success only,
@@ -2072,6 +2306,9 @@ def run(name: str, state: dict | None = None, *, height=None, flap_width=None, f
             settings[key] = float(val)
     if paper is not None:
         settings["paper"] = paper
+    if seams is not None:
+        settings["seam_source"] = str(seams).strip().lower()
+    seam_mode = _seam_source(settings)
     common.paper_size(settings["paper"])
     settings["paper"] = next(k for k in common.PAPER_SIZES if k.lower() == settings["paper"].strip().lower())
 
@@ -2086,7 +2323,13 @@ def run(name: str, state: dict | None = None, *, height=None, flap_width=None, f
         work["pair_registry"], work["next_pair"] = {}, 1
     work["mesh_hash"] = mesh_hash
 
-    result = compute(vertices, faces, work, mesh_hash, paths.work / CACHE_NAME)
+    uv_source = None
+    if seam_mode != "auto" and paths.uv_source.exists():
+        try:
+            uv_source = json.loads(paths.uv_source.read_bytes())
+        except (OSError, ValueError, RecursionError):
+            raise _no_uv(seam_mode, "invalid") from None
+    result = compute(vertices, faces, work, mesh_hash, paths.work / CACHE_NAME, uv_source)
 
     before = paths.unfold.read_bytes() if paths.unfold.exists() else None
     common.write_json(paths.unfold, result)
@@ -2110,7 +2353,11 @@ def run(name: str, state: dict | None = None, *, height=None, flap_width=None, f
         "cut_length_mm": round(stats["cut_length_mm"], 1),
         "max_edge_error_mm": stats["max_edge_error_mm"],
         "flap_overlaps": sum(1 for p in result["pairs"] if p["flap"]["overlaps"]),
+        "seam_source": seam_mode,
     }
+    if "charts" in stats:
+        summary["charts"] = {k: stats["charts"][k] for k in ("source", "merged", "released_seams")}
+        summary["source_cuts"] = stats["source_cuts"]
     return {"summary": summary, "warnings": result["warnings"], "files": [paths.rel(paths.unfold)]}
 
 
@@ -2122,10 +2369,12 @@ def _cli(argv: list[str]) -> dict:
     ap.add_argument("--fold-threshold", type=float, metavar="DEG", help="flatter folds are not drawn")
     ap.add_argument("--paper", choices=list(common.PAPER_SIZES))
     ap.add_argument("--margin", type=float, metavar="MM")
+    ap.add_argument("--seams", choices=list(SEAM_SOURCES),
+                    help="where to cut: auto, uv (UV seams + material boundaries) or material")
     ap.add_argument("--reset", action="store_true", help="clear overrides and pair numbers, keep settings")
     a = ap.parse_args(argv)
     return run(a.name, height=a.height, flap_width=a.flap_width, fold_threshold=a.fold_threshold,
-               paper=a.paper, margin=a.margin, reset=a.reset)
+               paper=a.paper, margin=a.margin, reset=a.reset, seams=a.seams)
 
 
 main = common.cli(SCRIPT, _cli)

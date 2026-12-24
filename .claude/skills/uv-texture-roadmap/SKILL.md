@@ -1,11 +1,13 @@
 ---
 name: uv-texture-roadmap
-description: Tài liệu thiết kế giai đoạn 2 (CHƯA CÓ CODE) cho việc in hoạ tiết/texture lên mẫu giấy bằng biến đổi affine từng tam giác từ UV. Đọc khi người dùng hỏi về texture, màu sắc, UV.
+description: Tài liệu thiết kế giai đoạn 2 (CHƯA CÓ CODE) cho việc in hoạ tiết/texture lên mẫu giấy bằng biến đổi affine từng tam giác từ UV. Cắt theo đường nối UV đã có (/unfold --seams uv). Đọc khi người dùng hỏi về texture, màu sắc, UV.
 ---
 
 # uv-texture-roadmap (chỉ thiết kế, chưa cài đặt)
 
-**Trạng thái: chưa được cài đặt.** Hiện tại không có script nào tô texture; mẫu in chỉ có đường nét. Không hứa hẹn tính năng này với người dùng và không tự viết số liệu texture. Đây là giao diện mở để làm sau.
+**Trạng thái: in texture chưa được cài đặt.** Hiện tại không có script nào tô texture; mẫu in chỉ có đường nét. Không hứa hẹn tính năng này với người dùng và không tự viết số liệu texture. Đây là giao diện mở để làm sau.
+
+**Đã có:** cắt mẫu theo đường nối UV và ranh giới vật liệu: `/unfold <ten> --seams uv` (hoặc `material`), xem skill `unfold-engine` và hợp đồng mục 6a. Mảnh giấy khi đó trùng với các mảnh UV (chart) của hoạ sĩ, nên khi in texture sau này mỗi mảnh sẽ là một vùng texture liền.
 
 ## Đầu vào đã có
 

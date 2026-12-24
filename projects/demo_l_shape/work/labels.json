@@ -1,141 +1,8 @@
 {
   "version": 1,
-  "layout_hash": "bf75e5ae69c056872c2cb7f572784f123a4839ff9be8736adc77c8b7ecb7752f",
+  "layout_hash": "9b3c174cd2b22a932d715e39b2e44d19fc5f22531900143dbe2d2b6490d42b77",
   "pages": {
     "1": {
-      "pairs": {
-        "P005": {
-          "sides": [
-            false,
-            true
-          ],
-          "on_page": [
-            false,
-            true
-          ],
-          "methods": [
-            null,
-            "face"
-          ]
-        },
-        "P006": {
-          "sides": [
-            false,
-            true
-          ],
-          "on_page": [
-            false,
-            true
-          ],
-          "methods": [
-            null,
-            "face"
-          ]
-        },
-        "P007": {
-          "sides": [
-            false,
-            true
-          ],
-          "on_page": [
-            false,
-            true
-          ],
-          "methods": [
-            null,
-            "face"
-          ]
-        },
-        "P008": {
-          "sides": [
-            true,
-            false
-          ],
-          "on_page": [
-            true,
-            false
-          ],
-          "methods": [
-            "face",
-            null
-          ]
-        },
-        "P009": {
-          "sides": [
-            true,
-            false
-          ],
-          "on_page": [
-            true,
-            false
-          ],
-          "methods": [
-            "face",
-            null
-          ]
-        },
-        "P010": {
-          "sides": [
-            true,
-            false
-          ],
-          "on_page": [
-            true,
-            false
-          ],
-          "methods": [
-            "face",
-            null
-          ]
-        },
-        "P011": {
-          "sides": [
-            true,
-            false
-          ],
-          "on_page": [
-            true,
-            false
-          ],
-          "methods": [
-            "face",
-            null
-          ]
-        },
-        "P012": {
-          "sides": [
-            true,
-            false
-          ],
-          "on_page": [
-            true,
-            false
-          ],
-          "methods": [
-            "face",
-            null
-          ]
-        },
-        "P013": {
-          "sides": [
-            true,
-            true
-          ],
-          "on_page": [
-            true,
-            true
-          ],
-          "methods": [
-            "face",
-            "face"
-          ]
-        }
-      },
-      "islands": {
-        "I2": true
-      }
-    },
-    "2": {
       "pairs": {
         "P001": {
           "sides": [
@@ -280,6 +147,139 @@
       },
       "islands": {
         "I1": true
+      }
+    },
+    "2": {
+      "pairs": {
+        "P005": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P006": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P007": {
+          "sides": [
+            false,
+            true
+          ],
+          "on_page": [
+            false,
+            true
+          ],
+          "methods": [
+            null,
+            "face"
+          ]
+        },
+        "P008": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P009": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P010": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P011": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P012": {
+          "sides": [
+            true,
+            false
+          ],
+          "on_page": [
+            true,
+            false
+          ],
+          "methods": [
+            "face",
+            null
+          ]
+        },
+        "P013": {
+          "sides": [
+            true,
+            true
+          ],
+          "on_page": [
+            true,
+            true
+          ],
+          "methods": [
+            "face",
+            "face"
+          ]
+        }
+      },
+      "islands": {
+        "I2": true
       }
     },
     "3": {

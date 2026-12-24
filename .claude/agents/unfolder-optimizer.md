@@ -14,6 +14,7 @@ Quy trình:
 2. Tìm ứng viên bằng `project.py show <ten> pairs` và `project.py show <ten> islands` (láng giềng kèm ID cặp); cạnh riêng lẻ: `show <ten> E012`:
    - Cặp có `length_mm` ngắn của các mảnh nhỏ, kề nhau: nối chúng giảm số mảnh.
    - Cạnh `seam` có `cut_reason` là `overlap` hoặc `page_size`: thường không nối được; bỏ qua trừ khi có lý do.
+   - Cạnh `seam` có `cut_reason` là `uv_seam` hoặc `material`: người dùng đã chọn cắt theo UV/vật liệu (`seam_source` trong `project.py status`). Giữ nguyên; chỉ nối khi một mảnh rất nhỏ và người dùng muốn bớt mảnh, và tránh nối qua `material` (đổi màu ở mép).
    - Mảnh nhỏ (diện tích thấp) nằm cạnh mảnh lớn: nên nối vào mảnh lớn.
    - Mép dán đẹp: ưu tiên cạnh `valley`/`mountain` thẳng, dài vừa phải, ở phía khuất; tránh đặt đường cắt ngang bề mặt nhìn thấy.
 3. Áp dụng **từng** thay đổi: `.venv/bin/python scripts/project.py seam <ten> join <edge_id>` (hoặc `cut`; chấp nhận cả pair ID). Sau mỗi lần:

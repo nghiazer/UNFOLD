@@ -1961,7 +1961,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2022,7 +2023,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2083,7 +2085,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2144,7 +2147,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2205,7 +2209,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2266,7 +2271,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2327,7 +2333,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2388,7 +2395,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2449,7 +2457,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2510,7 +2519,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2571,7 +2581,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2632,7 +2643,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 45.0,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     },
     {
@@ -2693,7 +2705,8 @@
         ],
         "height_mm": 5.0,
         "taper_deg": 44.5,
-        "overlaps": []
+        "overlaps": [],
+        "auto_hidden": false
       }
     }
   ],

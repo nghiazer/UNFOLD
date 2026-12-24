@@ -23,7 +23,7 @@ projects/<name>/
   input/<original file>           read-only copy, never modified
   state.json                      user intent: settings and overrides
   work/normalized.obj             v/f only, welded, outward normals, source units, Z-up
-  work/uv_source.json             UV/material metadata for phase 2 (only if the input had it)
+  work/uv_source.json             UV/material metadata (only if the input had it): seams for --seams uv|material; texture printing later
   work/mesh_report.json
   work/preview_3d.png             4 views
   work/unfold.json
@@ -79,6 +79,7 @@ Name: `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
 - `--reset` clears `overrides`, `pair_registry`, `next_pair`, `mesh_hash`; it keeps `settings`.
 - `height_mm` is the model's extent along +Z: `scale = height_mm / size[2]`. A flat model (zero z-extent) → error `FLAT_MODEL`.
 - CLI flags such as `--height` are persisted into `settings`.
+- `settings.seam_source`: `auto` | `uv` | `material`, written only once `unfold.py --seams` has been given; a missing key means `auto`. See section 6a.
 - **A command that fails must leave `state.json` byte-identical.** Save state only after success.
 
 ## 5. `mesh_report.json`
@@ -163,21 +164,34 @@ CLI: `mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y]` (default: glTF is Y-
 - `angle_deg` is the fold angle away from flat, 0–180 (cube edge = 90). `dihedral_deg` is the interior angle (cube = 90, reflex corner of the L = 270).
 - Sign: for a face with outward normal n1 and a point p on the shared edge, neighbour centroid c2: `dot(c2 - p, n1) < 0` → mountain, `> 0` → valley. `|angle_deg| < fold_threshold_deg` → `flat`, `visible: false`. Seams and pairs carry the sign too, so glued edges are known to be convex or concave.
 - `kind`: `fold` = joined in 2D (tree edges and edges whose two sides coincide in 2D); `seam` = cut, has a pair; `boundary` = single face, cut, no pair, no flap.
-- `cut_reason`: `tree` | `overlap` | `page_size` | `force_cut` | `non_manifold` | null.
+- `cut_reason`: `tree` | `overlap` | `page_size` | `force_cut` | `non_manifold` | `uv_seam` | `material` | null. Precedence: `non_manifold`, `force_cut`, then `uv_seam`/`material` (section 6a), then the rest.
 - Edge IDs: unique undirected vertex pairs `(min, max)` of `normalized.obj`, sorted lexicographically, numbered from `E001`. `common.edge_table(faces)` is the only implementation.
 - `anchor_deg`: direction (degrees CCW from +x, in island coordinates) of the 2D edge from vertex `F[f0][0]` to `F[f0][1]`, where f0 is the island's lowest face index. It ties a rotation to the faces rather than to how unfold happened to orient the island.
 - Island IDs: sorted by descending area, ties by lowest face index.
 - Each pair has exactly one flap object, even if hidden. Polygon = `a, b, b', a'` with the base on side `side`, pointing outward. `flipped: true` means the override moved it off the automatically chosen side. `auto_hidden: true` means the automatic choice found no room for a flap on either side (see below); the flap is hidden unless an override shows or flips it, and `auto_hidden` stays true while it does.
 - Flap height starts at `flap_width_mm`, taper 45°. Short edges: reduce height and increase taper so the top stays ≥ 30 % of the base. A flap that overlaps a face of its own island or another flap there (positive area beyond tolerance): first try the other side (unless overridden), then shrink to no less than 2 mm, then tilt the two sides independently around what is in the way (each side may be shallower than the corner rules; the side at an unblocked end may be steeper, up to 90°, only as far as the top needs; the top stays ≥ 30 % of the base and parallel to it; height down to 1 mm; the tallest such flap on either side wins). If nothing fits: on a seam of at most 10 mm the flap is hidden automatically (`auto_hidden: true`, warning `FLAP_AUTO_HIDDEN`: glue edge to edge; `/edit-flap <ten> show <pair>` brings it back overlapping); on a longer seam it is kept at the smallest size, with `overlaps` + warning `FLAP_OVERLAP`. The polygon is always the 4-point trapezoid `a, b, b', a'`. For the strategy score an automatically hidden flap counts like an overlapping one.
 
-CLI: `unfold.py <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--paper A4|Letter] [--margin MM] [--reset]`.
-Error codes: `MESH_CHANGED`, `JOIN_OVERLAP` (details: edge, overlapping face pairs), `JOIN_CYCLE` (details: edge; joining closes a loop that cannot lie flat), `JOIN_TOO_LARGE`, `JOIN_INVALID` (boundary/non-manifold), `FACE_TOO_LARGE` (details: `max_height_mm`, `longest_axis_not_z`; when true the message adds a `/prep <ten> --up y|z` hint), `NOT_PREPARED`, `FLAT_MODEL`, `BAD_SETTING`, `BAD_OVERRIDE`, `UNKNOWN_ID`, `DEGENERATE_FACE`, `EMPTY_MESH`, `INTERNAL_CHECK`. Warnings: `FLAP_OVERLAP`, `FLAP_AUTO_HIDDEN`, `NON_MANIFOLD`, `SLIT`.
+CLI: `unfold.py <name> [--height MM] [--flap-width MM] [--fold-threshold DEG] [--paper A4|Letter] [--margin MM] [--seams auto|uv|material] [--reset]`.
+Error codes: `NO_UV` (section 6a), `MESH_CHANGED`, `JOIN_OVERLAP` (details: edge, overlapping face pairs), `JOIN_CYCLE` (details: edge; joining closes a loop that cannot lie flat), `JOIN_TOO_LARGE`, `JOIN_INVALID` (boundary/non-manifold), `FACE_TOO_LARGE` (details: `max_height_mm`, `longest_axis_not_z`; when true the message adds a `/prep <ten> --up y|z` hint), `NOT_PREPARED`, `FLAT_MODEL`, `BAD_SETTING`, `BAD_OVERRIDE`, `UNKNOWN_ID`, `DEGENERATE_FACE`, `EMPTY_MESH`, `INTERNAL_CHECK`. Warnings: `FLAP_OVERLAP`, `FLAP_AUTO_HIDDEN`, `NON_MANIFOLD`, `SLIT`, `NO_SOURCE_SEAMS` (section 6a).
 
 - `force_cut` really separates the two faces. If forced joins prevent that, the cut is a slit inside one island: its flap is hidden and `SLIT` is warned.
 - `cut_reason: overlap` also covers merges refused because flaps would have no room.
 - Edges with 3+ faces carry `pairs: [ids]`; their pairs carry `key: "E012#1"`.
 
 Island size: at some rotation, the footprint with flaps must fit the printable area reduced by the furniture strip (section 7).
+
+### 6a. Seams from the source model (`--seams uv|material`)
+
+Hand-made papercraft is cut along the artist's UV charts and material boundaries: compact, recognisable pieces instead of the few sprawling islands of `auto`.
+- `seam_source` (`settings`, CLI `--seams`): `auto` (default; nothing below applies and `unfold.json` is byte-identical to what it was before this setting existed) | `uv` (UV seams + material boundaries) | `material` (material boundaries only).
+- Source: `work/uv_source.json` (section 5). Over joinable edges only (2 faces, consistent winding): **material boundary** = the two faces have different `material` (a face missing from the file counts as material -1); **UV seam** (mode `uv`) = for one of the two shared vertices the faces give UVs differing by more than `1e-4` in u or v, or only one face has UVs. Boundary and non-manifold edges are cut anyway and keep their own reasons.
+- **Charts** = faces connected across joinable edges that are not source seams. **Small chart merging**: a chart with fewer than 3 faces or under 150 mm² of paper (at the current scale) is merged into one neighbour, smallest first: the neighbour across UV seams only if there is one (material boundaries stay cut when possible), then the largest Σ length × (1 − angle/180) over the common border (long, flat borders first), then the lowest face. All source seams on that border are *released*. A merged chart that is still small merges again; a body that is one small chart stays alone. One neighbour per merge, so a small chart never bridges two large ones.
+- The automatic solution then runs as in `auto`, except that kept source seams are not joined (only the rescue below may): each (merged) chart is unfolded on its own, with extra cuts only where it would overlap itself or exceed the page (`cut_reason` `overlap` / `page_size`, or `tree` for the edges a spanning tree leaves open). Released seams are ordinary candidates, but come last in every edge order, so a loop is closed (left cut) on a seam rather than elsewhere; they are joined only without overlap and within the page.
+- **Small island rescue**: after that, an island still under the same thresholds (a small chart whose released seams could not be joined, or a scrap left by overlap cuts) is joined to any neighbouring island if a merge fits (no overlap, page, flap room as usual), across a kept seam if need be: UV seams before material boundaries, then the longest flattest edge. A body made of one small chart stays alone. Edges joined this way are part of the automatic solution (folds), and an edit rebuilds them like any automatic fold.
+- Every cut edge that is a source seam (kept or released) has `cut_reason` `uv_seam` or `material` (unless `force_cut` / `non_manifold`). A source seam whose two sides coincide on paper is a fold like any other.
+- `unfold.json` (non-auto only): `settings.seam_source`; `stats.charts = {"source": charts found, "merged": charts after merging, "released_seams": n, "small_faces": 3, "small_area_mm2": 150.0}`; `stats.source_cuts` = cut edges with reason `uv_seam`/`material`. Stdout summary: `seam_source` always; `charts` {source, merged, released_seams} and `source_cuts` when not auto.
+- Overrides work as in `auto` and stay local: `force_cut` cuts, `force_join` may join across a kept source seam, `auto` restores. Rebuilding an edited group never joins a kept source seam on its own. The cache key includes `seam_source` and the kept seams.
+- No usable `uv_source.json` (missing, e.g. no UVs in the input or dropped by `--decimate` with `UV_DROPPED`; corrupt; or its `mesh_hash` differs from `normalized.obj`) with `uv` or `material` → error `NO_UV` (details `seam_source`, `reason`: `missing|stale|invalid`); `state.json` untouched. UV data but no source seam at all (e.g. `material` on a one-material model) → warning `NO_SOURCE_SEAMS`; the result equals `auto` apart from the new keys.
 
 ## 7. `layout.json`
 
@@ -229,7 +243,7 @@ project.py status <name>
 project.py qa <name>
 project.py show <name> <what> [<what> …]     # what: E012 | P003 | I2 | pairs | islands | folds
 ```
-- `show`: read-only lookup, so nobody needs `python -c` or jq. `{"items": […]}` with compact records and **no coordinates**: edge → id, kind, fold, angle_deg, length_mm, pair, override, cut_reason, islands; pair → id, edge, fold, angle_deg, length_mm, islands `[a, b]`, flap `{island, hidden, flipped, height_mm, overlaps}` plus `auto_hidden: true` when set; island → id, number of faces, area_mm2, size_mm, pairs, neighbours `{island: [pair ids]}`, and page/x/y/w/h/rotation/locked when packed. `folds` lists only visible folds. Unknown ID → `ID_NOT_FOUND`. Lists are capped at 200 items with `"total"`.
+- `show`: read-only lookup, so nobody needs `python -c` or jq. `{"items": […]}` with compact records and **no coordinates**: edge → id, kind, fold, angle_deg, length_mm, pair, override, cut_reason, islands; pair → id, edge, fold, angle_deg, length_mm, islands `[a, b]`, cut_reason (of its edge), flap `{island, hidden, flipped, height_mm, overlaps}` plus `auto_hidden: true` when set; island → id, number of faces, area_mm2, size_mm, pairs, neighbours `{island: [pair ids]}`, and page/x/y/w/h/rotation/locked when packed. `folds` lists only visible folds. Unknown ID → `ID_NOT_FOUND`. Lists are capped at 200 items with `"total"`.
 - `new`: fails with `PROJECT_EXISTS` if present. Copies the file (and for `.obj` its `.mtl`/textures if found), then `chmod a-w`.
 - `seam`: builds the new state in memory, calls `unfold.run` with it; saves state only if it succeeds. Accepts a pair ID too and resolves it. `auto` removes the override.
 - `flap flip` toggles `flip_side`. `hide`/`show` set `hidden`. Then re-runs unfold. An entry back at `flip_side: false, hidden: false` is removed (default), except after `show` on a pair whose flap unfold.json marks `auto_hidden`: that entry is kept, because it is what keeps the flap visible.
@@ -238,7 +252,7 @@ project.py show <name> <what> [<what> …]     # what: E012 | P003 | I2 | pairs 
 - After a successful export with nothing stale, `status.next_step` is null and the summary says the pattern is ready to print.
 - `qa` reads `work/labels.json` (if missing or stale: info `LABELS_NOT_RENDERED`). A pair with no printed ID on either side → error `PAIR_UNLABELED`; a pair between two different islands missing its ID on one side → warning `PAIR_HALF_LABELED`; same island, one side missing → info. An island without its ID → error `ISLAND_UNLABELED`. Suggestions: a larger `--height`, or `/edit-seam … join` for very short seams.
 - `qa` must never suggest hiding the only flap of a seam as a routine fix; for tiny flaps it suggests a larger `--flap-width`, a larger `--height`, or `/edit-seam … join` where the join is possible.
-- `status`: stage reached, pages, islands, pairs, override counts, outstanding warnings, stale files, `next_step` (a slash command).
+- `status`: stage reached, pages, islands, pairs, override counts, `seam_source` (and `charts` when not auto), outstanding warnings, stale files (unfold.json is stale when its `seam_source` differs from the settings), `next_step` (a slash command).
 - `qa`: machine checks over the JSON files, independent of the numbers the scripts reported: triangle areas and orientation, edge lengths against normalized.obj × scale, intra-island overlap, flap overlaps, page overflow, island overlap on a page, narrow corners (< 10°), short edges (< 3 mm), tiny flaps. Output `{"pass": bool, "issues": [{"severity": "error|warning|info", "code", "message", ids…, "suggestion": "/edit-flap … "}]}`.
 - Unknown project → `PROJECT_NOT_FOUND`. `status` never fails on missing files: it reports the stage. `qa` without `normalized.obj` → `NOT_PREPARED`, without `unfold.json` → `NOT_UNFOLDED`; without `layout.json` it checks the unfold only and adds an info issue `NOT_PACKED`.
 - `project.py` imports the other scripts lazily, inside functions.
@@ -274,7 +288,7 @@ printable_rect(paper, margin, furniture=True) -> (x0, y0, x1, y1)
 `run` signatures:
 ```python
 mesh_prep.run(name, weld_epsilon=None, up="z", decimate=None, blender=None) -> dict   # returns the stdout summary payload
-unfold.run(name, state=None, *, height=None, flap_width=None, fold_threshold=None, paper=None, margin=None, reset=False) -> dict
+unfold.run(name, state=None, *, height=None, flap_width=None, fold_threshold=None, paper=None, margin=None, reset=False, seams=None) -> dict
     # state given → use it instead of the file; always saves state on success
 pack_layout.run(name, state=None, *, height=None, paper=None, margin=None, padding=None) -> dict
 render_preview.run(name, which="auto") -> dict             # "unfold" | "pages" | "auto" (whatever exists and is fresh)
