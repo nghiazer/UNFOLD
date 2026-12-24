@@ -197,6 +197,44 @@ def test_border_floor_leaves_boxes_alone(monkeypatch, shape, height):
     assert parts() == now
 
 
+def _long_overlaps(u: dict) -> list[str]:
+    return [w["pair"] for w in u["warnings"] if w["code"] == "FLAP_OVERLAP"]
+
+
+def test_long_seams_keep_room_for_a_flap(build, monkeypatch):
+    """The L: a square laid into the notch touches the leg, so that seam could take no flap."""
+    p = build(sample_meshes.l_shape(), 150.0)
+    p.run("unfold", seams="parts")
+    u = p.read_unfold()
+    assert not _long_overlaps(u)
+    check(p, u)
+    monkeypatch.setattr(unfold, "GUARD_ROUNDS", 0)
+    monkeypatch.setattr(unfold, "cached_solution", lambda path, key, solve: solve())
+    p.run("unfold")
+    before = p.read_unfold()
+    assert _long_overlaps(before)                                       # what the guard is for
+    assert u["stats"]["islands"] <= before["stats"]["islands"]
+
+
+def test_plan_without_trouble_is_made_once(monkeypatch):
+    calls = []
+    whole = unfold.PartPlanner.whole_borders
+    monkeypatch.setattr(unfold.PartPlanner, "whole_borders", lambda self: (calls.append(self.B.guard), whole(self))[1])
+    plan, X0 = planner(sample_meshes.cube(), 100.0)
+    unfold.solve_parts(plan.geo, plan.B.sheet, X0, unfold.WELD_MM, {})
+    assert calls == [frozenset()]
+
+
+def test_guarded_plan_must_not_strand_scraps(monkeypatch):
+    """A plan with fewer overlaps is still refused when it leaves more scraps than the first one."""
+    plan, X0 = planner(sample_meshes.l_shape(), 150.0)
+    solve = lambda: unfold.solve_parts(plan.geo, plan.B.sheet, X0, unfold.WELD_MM, {})[1]
+    assert solve().guard
+    monkeypatch.setattr(unfold, "_too_small", lambda B, m, thin: bool(B.guard))
+    monkeypatch.setattr(unfold, "_rescue_small", lambda B, kept, thin=0.0: [])
+    assert not solve().guard
+
+
 def test_bookkeeping_matches_a_fresh_count():
     plan, _ = planner(lathe(LANTERN, 8), 120.0)
     plan.whole_borders()

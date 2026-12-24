@@ -72,6 +72,7 @@ SMALL_CHART_MM2 = 150.0       # ... and so is one with less paper area than this
 PART_BORDER_SHARE = 0.15      # whole parts merge only along at least this share of the smaller perimeter
 SMALL_PART_SHARE = 0.012      # a planned part under this share of all paper joins a neighbour, with darts
 THIN_PART_MM = 3.0            # ... and one thinner than this on average; twin of THIN_ISLAND_MM in project.py (qa)
+GUARD_ROUNDS = 6              # times the parts are planned again to make room for flaps on long seams
 DART_SHARE = 0.3              # longest dart: this x 2 x sqrt(area of the merged part)
 
 _GRID = np.radians(np.arange(0.0, 90.0, 2.0))
@@ -403,6 +404,7 @@ class Builder:
         self.geo, self.sheet, self.weld = geo, sheet, weld
         # How many more pairs one merge may leave without room for any flap; None = not checked
         self.max_dead = max_dead
+        self.guard: frozenset = frozenset()   # edges that no merge may leave without room for any flap
         self.blocked = np.zeros(3 * geo.m, dtype=bool)      # slimmest flap hits its own island
         self.X = X0.copy()
         self.comp = np.arange(geo.m)
@@ -600,7 +602,7 @@ class Builder:
             self.joined[big] = big_before
             return "page_size", None
 
-        if self.max_dead is not None:
+        if self.max_dead is not None or self.guard:
             hits = np.concatenate([
                 self._flaps_hit(Xs, small, small_joined, self.X[big, :3]),
                 self._flaps_hit(self.X[big], big, self.joined[big], Xs[:, :3]),
@@ -608,7 +610,10 @@ class Builder:
             new = hits[~self.blocked[hits]]
             self.blocked[new] = True
             dead = {min(a, b) for a, b in zip(new.tolist(), geo.mate[new].tolist()) if self.blocked[b]}
-            if len(dead) > self.max_dead and not tight:
+            crowded = self.max_dead is not None and len(dead) > self.max_dead
+            if self.guard and not crowded:
+                crowded = not self.guard.isdisjoint(geo.table.face_edges.ravel()[sorted(dead)].tolist())
+            if crowded and not tight:
                 self.blocked[new] = False
                 self.joined[big] = big_before
                 return "overlap", None
@@ -854,6 +859,13 @@ def _dissolve(B: Builder, rank: np.ndarray, limit: int) -> None:
             failed.add(tuple(sorted(faces.tolist())))
 
 
+def _too_small(B: Builder, m: np.ndarray, thin: float) -> bool:
+    """Is the island of faces ``m`` a scrap that the rescue below tries to join?"""
+    area = B.geo.area3[m].sum()
+    return bool(len(m) < SMALL_CHART_FACES or area < SMALL_CHART_MM2
+                or 2 * area < thin * B.geo.side_len[m][~B.joined[m]].sum())      # as project._mean_widths
+
+
 def _rescue_small(B: Builder, kept: dict[int, str], thin: float = 0.0) -> list[int]:
     """Join islands still too small after unfolding the charts (seam modes only).
 
@@ -869,14 +881,9 @@ def _rescue_small(B: Builder, kept: dict[int, str], thin: float = 0.0) -> list[i
     done: list[int] = []
     failed: set[int] = set()
 
-    def too_small(m: np.ndarray) -> bool:
-        area = geo.area3[m].sum()
-        return bool(len(m) < SMALL_CHART_FACES or area < SMALL_CHART_MM2
-                    or 2 * area < thin * geo.side_len[m][~B.joined[m]].sum())      # as project._mean_widths
-
     while True:
         todo = sorted((round(float(geo.area3[m].sum()), 6), len(m), int(m.min()), c) for c, m in B.members.items()
-                      if c not in failed and too_small(m))
+                      if c not in failed and _too_small(B, m, thin))
         if not todo:
             return done
         c = todo[0][3]
@@ -965,16 +972,17 @@ def _refine(B: Builder, edges: np.ndarray, weight: np.ndarray, target: int, budg
     B.restore(best_state)
 
 
-def _flap_trouble(B: Builder, threshold: float) -> int:
-    """How many automatic flaps really overlap something."""
+def _flap_trouble(B: Builder, threshold: float) -> tuple[list[int], int]:
+    """Automatic flaps that really overlap something: edges of the visible ones, number of hidden ones."""
     T = copy.copy(B)
     T.X = B.X.copy()
     islands = [_orient(T, c, B.sheet) for c in sorted(T.members)]
-    pairs = [p for e, ps in enumerate(B.geo.pairings) if not T.is_joined(e) for p in ps]
+    found = [(e, p) for e, ps in enumerate(B.geo.pairings) if not T.is_joined(e) for p in ps]
+    pairs = [p for _, p in found]
     placer = FlapPlacer(B.geo, T.X, T.joined, islands, pairs, [False] * len(pairs), B.sheet, threshold)
     placer.place_automatic()
     placer.record_overlaps([""] * len(pairs))
-    return sum(1 for fl in placer.placed.values() if fl.overlaps) + len(placer.auto_hidden)
+    return sorted(found[p][0] for p, fl in placer.placed.items() if fl.overlaps), len(placer.auto_hidden)
 
 
 def solve_base(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, threshold: float,
@@ -1035,7 +1043,8 @@ def solve_base(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, thresho
         found.sort(key=lambda t: t[0])
     best = None
     for (_, cut, n), name, B, order in found[:FINALISTS]:
-        key = (len(B.members) + FLAP_PENALTY * _flap_trouble(B, threshold), cut, n)
+        overlapping, hidden = _flap_trouble(B, threshold)
+        key = (len(B.members) + FLAP_PENALTY * (len(overlapping) + hidden), cut, n)
         if best is None or key < best[0]:
             best = (key, name, B, order)
         if best[0][0] == floor:
@@ -1442,22 +1451,45 @@ class PartPlanner:
         return sorted(offers)
 
 
-def solve_parts(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, kept: dict[int, str]):
+def solve_parts(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, kept: dict[int, str],
+                threshold: float = 3.0):
     """The planned parts as islands: ("parts", builder, folds in the order they were made).
 
     ``kept``: source seams that no merge may cross (edge -> kind); only the final rescue may.
     The order holds the folds of the plan and nothing else, so an edited group is rebuilt
     without ever joining across the border of a part, a dart or a kept seam on its own.
+
+    A plan that leaves long seams without room for a flap is made again with those seams
+    guarded: a merge that would close in the second side of one is refused.  Everything else
+    is planned as before, and the new plan counts only if fewer flaps overlap something and
+    no more scraps are left alone.
     """
     barred = [p for e, ps in enumerate(geo.pairings) if not geo.joinable[e] for p in ps]
-    plan = PartPlanner(Builder(geo, sheet, X0, barred, weld), kept)
-    plan.whole_borders()
-    plan.small_parts()
-    B = plan.B
-    B.find_blocked(B.members)
-    first = plan.order + _rescue_small(B, kept, THIN_PART_MM)
-    rest = sorted({int(e) for e in geo.table.face_edges[B.joined]} - set(first))
-    return "parts", B, np.array(first + rest, dtype=np.int64)
+
+    def attempt(guard: frozenset):
+        plan = PartPlanner(Builder(geo, sheet, X0, barred, weld), kept)
+        B = plan.B
+        B.guard = guard
+        plan.whole_borders()
+        plan.small_parts()
+        B.find_blocked(B.members)
+        first = plan.order + _rescue_small(B, kept, THIN_PART_MM)
+        rest = sorted({int(e) for e in geo.table.face_edges[B.joined]} - set(first))
+        scraps = sum(_too_small(B, m, THIN_PART_MM) for m in B.members.values())
+        return B, np.array(first + rest, dtype=np.int64), _flap_trouble(B, threshold)[0], scraps
+
+    guard: frozenset = frozenset()
+    best = attempt(guard)
+    trouble = best[2]
+    for _ in range(GUARD_ROUNDS):
+        if not best[2] or guard.issuperset(trouble):
+            break
+        guard |= frozenset(trouble)
+        again = attempt(guard)
+        trouble = again[2]
+        if len(trouble) < len(best[2]) and again[3] <= best[3]:
+            best = again
+    return "parts", best[0], best[1]
 
 
 # --------------------------------------------------------------------------
@@ -2107,7 +2139,7 @@ def automatic_solution(geo: Geometry, sheet: Sheet, threshold: float, excluded: 
     X0 = _face_points(geo.flat, geo.side_len, sheet)
     for weld in (WELD_MM, STRICT_MM):
         if parts:
-            strategy, B, order = solve_parts(geo, sheet, X0, weld, kept or {})
+            strategy, B, order = solve_parts(geo, sheet, X0, weld, kept or {}, threshold)
         else:
             strategy, B, order = solve_base(geo, sheet, X0, weld, threshold, excluded, late)
         if kept is not None and not parts:
