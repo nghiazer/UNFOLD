@@ -313,6 +313,16 @@ def cmd_seam(name: str, action: str, ident: str) -> dict:
     return res.payload(name, summary)
 
 
+def _no_room(paths: common.ProjectPaths, state: dict, key: str) -> bool:
+    """Does the current unfold.json say the automatic choice hides this pair's flap?"""
+    pid = _pair_of(state, key)
+    try:
+        pairs = common.read_json(paths.unfold).get("pairs", [])
+    except (common.UnfoldError, OSError, ValueError, AttributeError):
+        return False
+    return any(p.get("id") == pid and (p.get("flap") or {}).get("auto_hidden") for p in pairs)
+
+
 def cmd_flap(name: str, action: str, ident: str) -> dict:
     paths = common.get_paths(name)
     state = common.load_state(paths)
@@ -326,12 +336,14 @@ def cmd_flap(name: str, action: str, ident: str) -> dict:
         hidden = True
     else:
         hidden = False
+    # A flap that unfold hides by itself (no room on either side) needs an explicit "show" entry
+    keep = action == "show" and _no_room(paths, state, key)
 
     def apply(st: dict) -> None:
         entry = dict(st["overrides"]["flaps"].get(key) or {})
         entry["flip_side"] = flip
         entry["hidden"] = hidden
-        if set(entry) <= {"flip_side", "hidden"} and not flip and not hidden:
+        if set(entry) <= {"flip_side", "hidden"} and not flip and not hidden and not keep:
             st["overrides"]["flaps"].pop(key, None)  # back to default: no override
         else:
             st["overrides"]["flaps"][key] = entry
@@ -676,6 +688,7 @@ def cmd_show(name: str, what: list[str], show_all: bool = False, offset: int = 0
             "flap": {
                 "island": fl.get("island"), "hidden": fl.get("hidden"), "flipped": fl.get("flipped"),
                 "height_mm": _r(fl.get("height_mm")), "overlaps": fl.get("overlaps", []),
+                **({"auto_hidden": True} if fl.get("auto_hidden") else {}),
             } if fl else None,
         }
 

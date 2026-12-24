@@ -54,6 +54,9 @@ FLAP_TAPER_SHORT_DEG = 60.0   # steepest side used on short edges
 FLAP_TAPER_FLOOR_DEG = 12.0   # shallowest side used in sharp corners
 FLAP_TOP_RATIO = 0.3
 FLAP_STEPS = 6
+DODGE_FLOOR_MM = 1.0          # lowest flap that tilts its sides past an obstacle (last resort)
+DODGE_STEEP_DEG = 90.0        # steepest side a dodging flap may use at its unblocked end
+AUTO_HIDE_EDGE_MM = 10.0      # a seam this short with no room on either side is glued edge to edge
 CACHE_NAME = "unfold_cache.json"
 FOLD_NAMES = ("mountain", "valley", "flat")
 
@@ -365,11 +368,16 @@ def _check_single_faces(geo: Geometry, sheet: Sheet, height: float) -> None:
             lo, hi = (mid, hi) if fits(f, mid) else (lo, mid)
         best = lo
     max_h = math.floor(best * height * 100) / 100
+    ext = geo.V.max(axis=0) - geo.V.min(axis=0)
+    lying = bool(ext[2] < ext.max())
+    hint = (" Mô hình dài nhất không theo Z nên có thể đang nằm ngang: thử /prep <ten> --up y "
+            "(glTF thì --up z) rồi /unfold lại." if lying else "")
     raise UnfoldError(
         "FACE_TOO_LARGE",
         f"Có {len(bad)} tam giác không lọt vùng in được dù xoay hướng nào. "
-        f"Chiều cao tối đa khoảng {max_h:g} mm, hoặc dùng khổ giấy lớn hơn / lề nhỏ hơn.",
-        {"max_height_mm": max_h, "height_mm": height, "faces": bad[:20], "face_count": len(bad)},
+        f"Chiều cao tối đa khoảng {max_h:g} mm, hoặc dùng khổ giấy lớn hơn / lề nhỏ hơn." + hint,
+        {"max_height_mm": max_h, "height_mm": height, "faces": bad[:20], "face_count": len(bad),
+         "longest_axis_not_z": lying},
     )
 
 
@@ -899,7 +907,7 @@ def _flap_trouble(B: Builder, threshold: float) -> int:
     placer = FlapPlacer(B.geo, T.X, T.joined, islands, pairs, [False] * len(pairs), B.sheet, threshold)
     placer.place_automatic()
     placer.record_overlaps([""] * len(pairs))
-    return sum(1 for fl in placer.placed.values() if fl.overlaps)
+    return sum(1 for fl in placer.placed.values() if fl.overlaps) + len(placer.auto_hidden)
 
 
 def solve_base(geo: Geometry, sheet: Sheet, X0: np.ndarray, weld: float, threshold: float):
@@ -1166,12 +1174,13 @@ def _orient(B: Builder, c: int, sheet: Sheet) -> Island:
 # --------------------------------------------------------------------------
 
 class Flap:
-    __slots__ = ("side", "height", "taper", "points", "poly", "full", "overlaps")
+    __slots__ = ("side", "height", "taper", "points", "poly", "full", "overlaps", "forced")
 
     def __init__(self, side: int, height: float, taper: float, points: np.ndarray, full: bool):
         self.side, self.height, self.taper, self.points, self.full = side, height, taper, points, full
         self.poly = None            # shapely polygon, made when first needed
         self.overlaps: list = []
+        self.forced = False         # kept although nothing collision-free was found
 
 
 class FlapPlacer:
@@ -1192,6 +1201,8 @@ class FlapPlacer:
         self.polys = shapely.polygons(X[:, :3])
         self.trees = [shapely.STRtree(self.polys[isl.faces]) for isl in islands]
         self.placed: dict[int, Flap] = {}                       # pair -> visible flap
+        self.auto_hidden: dict[int, Flap] = {}                  # pair -> flap that has no room anywhere
+        self.no_room: set[int] = set()                          # auto_hidden before the overrides
         self.on: list[set[int]] = [set() for _ in islands]      # island -> pairs with a flap there
         self.open: list[set[int]] = [set() for _ in islands]    # island -> undecided pairs touching it
         for p, sides in enumerate(pairs):
@@ -1301,7 +1312,9 @@ class FlapPlacer:
     def fallback(self, p: int, side: int) -> Flap:
         """The smallest allowed flap, kept although it overlaps something."""
         hs = self._heights(p, side)
-        return self._shape(p, side, hs[-1], self.limits(p, side)[0], hs[0], relax=True)
+        fl = self._shape(p, side, hs[-1], self.limits(p, side)[0], hs[0], relax=True)
+        fl.forced = True
+        return fl
 
     # -- collisions -----------------------------------------------------------
 
@@ -1393,8 +1406,99 @@ class FlapPlacer:
             score.append((-round(best, 6), -round(room, 4), s))
         return [s for *_, s in sorted(score)]
 
+    def dodge(self, p: int, side: int) -> Flap | None:
+        """Tallest flap whose two sides tilt independently to pass what is in the way, or None.
+
+        Last resort before an overlapping flap.  In edge coordinates (s along a->b, t outward)
+        a flap of height h is {0 <= t <= h, s >= t cot(A), s <= L - t cot(B)}.  Every obstacle
+        (a face or a placed flap of the island) cut down to that strip is left out either by
+        the side at a or by the side at b; which ones go to a is a threshold on what they
+        cost there, so trying every threshold finds the widest top.  The top must still be
+        >= 30 % of the base, and no side is steeper than the normal shape or the corner room.
+        Shapes clear at h are clear at any lower h, so the height is found by bisection.
+        """
+        f, i = self.pairs[p][side]
+        n = self.island(p, side)
+        a, b = self.X[f, i], self.X[f, (i + 1) % 3]
+        length = float(self.geo.side_len[f, i])
+        hi = self._heights(p, side)[0]
+        lo = min(hi, DODGE_FLOOR_MM)
+        d = (b - a) / float(np.hypot(*(b - a)))
+        out = np.array([d[1], -d[0]])
+        box = np.array([a, b, b + out * hi, a + out * hi])
+        idx = self.trees[n].query(shapely.polygons(box))
+        rings = [self.X[g, :3] for g in self.islands[n].faces[np.sort(idx)].tolist() if g != f]
+        blo, bhi = box.min(0), box.max(0)
+        for q in sorted(self.on[n]):
+            pts = self.placed[q].points
+            if q != p and (pts.min(0) < bhi).all() and (pts.max(0) > blo).all():
+                rings.append(pts)
+        if not rings:
+            return None
+        local = [np.stack([(r - a) @ d, (r - a) @ out], axis=-1) for r in rings]
+        obstacles = np.array([shapely.polygons(r) for r in local], dtype=object)
+        lim = self.limits(p, side)[1]
+        near, flat = 1e-4, 1e-7          # mm: a corner of the edge itself; a point on the base line
+        steep = math.radians(DODGE_STEEP_DEG)
+
+        def widest(h: float):
+            ang = float(_nominal_flap(length, h)[1])
+            normal = np.array([1 / math.tan(min(ang, lim[0])), 1 / math.tan(min(ang, lim[1]))])
+            c0 = np.array([1 / math.tan(min(max(ang, steep), lim[0])), 1 / math.tan(min(max(ang, steep), lim[1]))])
+            budget = (1 - FLAP_TOP_RATIO) * length * (1 - 1e-7) / h
+            pieces = shapely.intersection(obstacles, shapely.box(0.0, 0.0, length, h))
+            pieces = pieces[shapely.area(pieces) > 0.1 * EPS_AREA_MM2]
+            xy, which = shapely.get_coordinates(pieces, return_index=True)
+            s, t = xy[:, 0], xy[:, 1]
+            at_a, at_b = np.hypot(s, t) <= near, np.hypot(length - s, t) <= near
+            low = t <= flat
+            with np.errstate(divide="ignore", invalid="ignore"):
+                need_a = np.where(at_a, 0.0, np.where(low, np.inf, s / t))
+                need_b = np.where(at_b, 0.0, np.where(low, np.inf, (length - s) / t))
+            k = len(pieces)
+            ca, cb = np.full(k, -np.inf), np.full(k, -np.inf)
+            np.maximum.at(ca, which, need_a)
+            np.maximum.at(cb, which, need_b)
+            order = np.argsort(ca, kind="stable")
+            ca, cb = ca[order], cb[order]
+            left = np.concatenate([[-np.inf], np.maximum.accumulate(ca)])      # pieces 0..j-1 at a
+            right = np.concatenate([np.maximum.accumulate(cb[::-1])[::-1], [-np.inf]])
+            cost_a, cost_b = np.maximum(left, c0[0]) + 1e-6, np.maximum(right, c0[1]) + 1e-6
+            j = int(np.argmin(cost_a + cost_b))
+            ca, cb = float(cost_a[j]), float(cost_b[j])
+            if not math.isfinite(ca + cb) or ca + cb > budget:
+                return None
+            # Sides steeper than normal only as far as the top needs: shallower is always clear
+            ca2 = min(max(ca, normal[0]), budget - cb)
+            cb2 = min(max(cb, normal[1]), budget - ca2)
+            return ca2, cb2
+
+        best = widest(hi)
+        h = hi
+        if best is None:
+            best, h = widest(lo), lo
+            if best is None:
+                return None
+            top = hi
+            for _ in range(12):
+                mid = 0.5 * (h + top)
+                got = widest(mid)
+                if got is None:
+                    top = mid
+                else:
+                    best, h = got, mid
+        aa, ab = math.atan2(1.0, best[0]), math.atan2(1.0, best[1])
+        ta, tb = _flap_tips(a, b, h, aa, ab)
+        fl = Flap(side, h, math.degrees(min(aa, ab)), np.array([a, b, tb, ta]), h >= hi - 1e-9)
+        if self._face_hits(fl, n) or self.flap_hits(fl, n, p) or not self.page_ok(fl, n, p):
+            return None
+        return fl
+
     def keep_anyway(self, p: int, sides) -> Flap:
-        """Nothing is free: the smallest flap, on the side where it overlaps least."""
+        """Nothing is free: a dodging flap if one fits, else the smallest flap where it overlaps least."""
+        free = [(fl.height, -k, fl) for k, s in enumerate(sides) for fl in [self.dodge(p, s)] if fl is not None]
+        if free:
+            return max(free, key=lambda x: x[:2])[2]
         best = None
         for k, s in enumerate(sides):
             fl = self.fallback(p, s)
@@ -1411,7 +1515,8 @@ class FlapPlacer:
             n = sum(any(fl.full for fl in self.options(p, s)) for s in self.sides(p))
             return {1: 0, 0: 1, 2: 2}[n], p
 
-        todo = [p for p in range(len(self.pairs)) if not self.slit[p] and p not in self.placed]
+        todo = [p for p in range(len(self.pairs))
+                if not self.slit[p] and p not in self.placed and p not in self.auto_hidden]
         self.prepare([(p, s) for p in todo for s in self.sides(p)])
         squeezed = []
         for p in sorted(todo, key=freedom):
@@ -1422,6 +1527,18 @@ class FlapPlacer:
                 squeezed.append(p)
         for p in sorted(squeezed):
             self._make_room(p)
+        self._hide_hopeless(todo)
+
+    def _hide_hopeless(self, pairs) -> None:
+        """Short seams whose flap still overlaps something on every side are glued edge to edge."""
+        for p in sorted(pairs):
+            fl = self.placed.get(p)
+            if fl is None or not fl.forced or self.geo.side_len[self.pairs[p][fl.side]] > AUTO_HIDE_EDGE_MM:
+                continue
+            n = self.island(p, fl.side)
+            if self._face_hits(fl, n) or self.flap_hits(fl, n, p):
+                self.remove(p)
+                self.auto_hidden[p] = fl
 
     def _make_room(self, p: int) -> None:
         """Help a squeezed flap by sending up to three blockers elsewhere.
@@ -1459,17 +1576,29 @@ class FlapPlacer:
                 for q in blockers:
                     self.put(q, saved[q])
 
-    def apply_overrides(self, flips: list[int], hidden: set[int]) -> dict[int, Flap]:
-        """Apply user choices on top of the automatic ones.  Returns the shapes of hidden flaps."""
-        auto_side = {p: fl.side for p, fl in self.placed.items()}
+    def apply_overrides(self, flips: list[int], hidden: set[int], shown: set[int] = frozenset()) -> dict[int, Flap]:
+        """Apply user choices on top of the automatic ones.  Returns the shapes of hidden flaps.
+
+        ``shown``: pairs the user asked to show; only matters for automatically hidden ones,
+        which then get their flap back on the automatic side, overlapping if it must.
+        """
+        auto_side = {p: fl.side for p, fl in (*self.placed.items(), *self.auto_hidden.items())}
+        self.no_room = set(self.auto_hidden)
         ghosts = {}
         for p in sorted(hidden):
             if p in flips:
                 s = 1 - auto_side[p]
                 ghosts[p] = next(iter(self.options(p, s)), None) or self.fallback(p, s)
             else:
-                ghosts[p] = self.placed[p]
+                ghosts[p] = self.placed.get(p) or self.auto_hidden[p]
+            self.auto_hidden.pop(p, None)
             self.remove(p)
+        for p in sorted(set(flips) - hidden):
+            self.auto_hidden.pop(p, None)
+        for p in sorted(shown - hidden - set(flips)):
+            if p in self.auto_hidden:
+                side = self.auto_hidden.pop(p).side
+                self.put(p, self.find(p, [side]) or self.keep_anyway(p, [side]))
         flips = [p for p in flips if p not in hidden]
         fixed = set(flips)
         for p in flips:
@@ -1483,7 +1612,7 @@ class FlapPlacer:
                 continue
             # The user's choice wins: automatic neighbours in the way are placed again.
             evicted: set[int] = set()
-            fl = self.fallback(p, side)
+            fl = self.dodge(p, side) or self.fallback(p, side)
             for option in self.options(p, side):
                 hits = {q for q, _ in self.flap_hits(option, n, p)}
                 if not hits & fixed:
@@ -1495,7 +1624,7 @@ class FlapPlacer:
                 for q in sorted(self.on[n] - fixed):
                     self.remove(q, reopen=True)
                     evicted.add(q)
-                fl = self.find(p, [side]) or self.fallback(p, side)
+                fl = self.find(p, [side]) or self.keep_anyway(p, [side])
             self.put(p, fl)
             for q in sorted(evicted):
                 # It may change sides only between the two islands of the flipped pair
@@ -1503,6 +1632,7 @@ class FlapPlacer:
                 if self.island(q, 1 - auto_side[q]) in (self.island(p, 0), self.island(p, 1)):
                     prefer.append(1 - auto_side[q])
                 self.put(q, self.find(q, prefer) or self.keep_anyway(q, prefer))
+        ghosts.update(self.auto_hidden)
         return ghosts
 
     def record_overlaps(self, pair_ids: list[str]) -> None:
@@ -1599,8 +1729,10 @@ def automatic_solution(geo: Geometry, sheet: Sheet, threshold: float) -> dict:
         "welded": np.flatnonzero(welded).tolist(),
         "reasons": [[int(e), r] for e, r in sorted(B.reason.items())],
         "corners": B.X[:, :3].tolist(),
-        "flaps": [[key, int(fl.side), float(fl.height), float(fl.taper), bool(fl.full), fl.points.tolist()]
-                  for p, (key, _, _) in enumerate(pairs) for fl in [placer.placed[p]]],
+        "flaps": [[key, int(fl.side), float(fl.height), float(fl.taper), bool(fl.full), fl.points.tolist(),
+                   p in placer.auto_hidden]
+                  for p, (key, _, _) in enumerate(pairs)
+                  for fl in [placer.placed.get(p) or placer.auto_hidden[p]]],
     }
 
 
@@ -1750,8 +1882,14 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
     auto = {item[0]: item[1:] for item in base["flaps"]}
     for p, sides in enumerate(pair_sides):
         if pair_keys[p] in auto:
-            side, h, taper, points, full = (auto[pair_keys[p]][k] for k in (0, 1, 2, 4, 3))
-            if not edited[sides[side][0]]:
+            side, h, taper, points, full, gone = (auto[pair_keys[p]][k] for k in (0, 1, 2, 4, 3, 5))
+            if gone:                                # no room on any side: stays hidden while nothing moved
+                if not edited[sides[0][0]] and not edited[sides[1][0]]:
+                    placer.remove(p)
+                    placer.auto_hidden[p] = Flap(side, h, taper, np.array(points), full)
+                elif not (edited[sides[0][0]] and edited[sides[1][0]]):
+                    placer.allowed[p] = (0,) if edited[sides[0][0]] else (1,)
+            elif not edited[sides[side][0]]:
                 placer.put(p, Flap(side, h, taper, np.array(points), full))
             elif not edited[sides[1 - side][0]]:
                 placer.allowed[p] = (side,)
@@ -1759,6 +1897,7 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
     flap_over = state["overrides"].get("flaps") or {}
     flips: list[int] = []
     hidden: set[int] = set()
+    shown: set[int] = set()
     for p, key in enumerate(pair_keys):
         o = flap_over.get(key) or {}
         if not slit[p]:
@@ -1766,7 +1905,9 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
                 flips.append(p)
             if o.get("hidden"):
                 hidden.add(p)
-    ghosts = placer.apply_overrides(flips, hidden)
+            elif o.get("hidden") is False:
+                shown.add(p)
+    ghosts = placer.apply_overrides(flips, hidden, shown)
     ghosts.update({p: placer.fallback(p, 0) for p in range(len(pair_sides)) if slit[p]})
     placer.record_overlaps(pair_ids)
 
@@ -1852,6 +1993,7 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
                 "flipped": p in flips, "polygon": [_pt(q) for q in fl.points - shift[isl_of[f]]],
                 "height_mm": float(fl.height), "taper_deg": float(fl.taper),
                 "overlaps": fl.overlaps if visible else [],
+                "auto_hidden": p in placer.no_room,
             },
         }
         if pair_keys[p] != ids[e]:
@@ -1860,6 +2002,12 @@ def compute(vertices: np.ndarray, faces: np.ndarray, state: dict, mesh_hash: str
         if slit[p]:
             warnings.append(warn("SLIT", f"Cặp {pair_ids[p]} là đường xẻ trong cùng một mảnh; không cần tai dán.",
                                  edge=ids[e], pair=pair_ids[p], island=isl.id))
+        elif p in placer.auto_hidden:
+            warnings.append(warn(
+                "FLAP_AUTO_HIDDEN",
+                f"Cặp {pair_ids[p]} (cạnh {geo.edge_len(e):.1f} mm) không còn chỗ cho tai dán ở cả hai phía; "
+                f"đã ẩn tai dán: dán mép kề mép (hoặc dán băng keo phía sau). Muốn có tai dán: "
+                f"/edit-flap <ten> show {pair_ids[p]}.", edge=ids[e], pair=pair_ids[p], island=isl.id))
         elif rec["flap"]["overlaps"]:
             what = ", ".join(o.get("pair") or f"mặt {o['face']}" for o in fl.overlaps[:4])
             warnings.append(warn("FLAP_OVERLAP", f"Tai dán {pair_ids[p]} trên {isl.id} chồng lên {what}.",

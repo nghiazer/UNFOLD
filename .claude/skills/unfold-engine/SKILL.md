@@ -20,6 +20,6 @@ Thay đổi người dùng:
 - `project.py seam <ten> cut|join|auto <edge_id>` (nhận cả pair ID). `join` bị từ chối với `JOIN_OVERLAP` (details: cạnh, các cặp mặt chồng), `JOIN_CYCLE`, `JOIN_TOO_LARGE`, `JOIN_INVALID`; khi lỗi thì state nguyên vẹn.
 - `project.py flap <ten> flip|hide|show <pair_id>`.
 - Lỗi khác: `NOT_PREPARED` (chạy `/prep`), `FACE_TOO_LARGE` (details `max_height_mm`: giảm `--height`), `MESH_CHANGED` (cần `--reset`).
-- Cảnh báo hay gặp: `FLAP_OVERLAP`, `LOCK_STALE`.
+- Cảnh báo hay gặp: `FLAP_OVERLAP`, `FLAP_AUTO_HIDDEN` (mép ngắn ≤ 10 mm không còn chỗ cho tai dán ở cả hai phía: unfold tự ẩn, `flap.auto_hidden: true`; dán mép kề mép, hoặc `/edit-flap <ten> show <pair>` nếu vẫn muốn tai dán), `LOCK_STALE`.
 
 Sau `seam`/`flap`, nếu đã có `layout.json` thì pack và preview tự chạy lại. Xem kết quả ở `work/unfold_preview.png` (150 dpi, có ID cạnh/cặp/mảnh).

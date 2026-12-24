@@ -10,7 +10,7 @@ skills:
 Bạn kiểm tra lưới 3D trước khi trải phẳng. Quy tắc cứng: không tự tính số; mọi giá trị lấy từ script và `work/mesh_report.json`.
 
 Quy trình:
-1. Chạy `.venv/bin/python scripts/mesh_prep.py <ten>` (Windows: `.venv/Scripts/python.exe`), thêm `--up y` hoặc `--weld-epsilon` nếu được yêu cầu.
+1. Chạy `.venv/bin/python scripts/mesh_prep.py <ten>` (Windows: `.venv/Scripts/python.exe`), thêm `--up y` (OBJ nằm ngang; glTF nằm ngang thì `--up z`) hoặc `--weld-epsilon` nếu được yêu cầu.
 2. Đọc JSON stdout. Nếu `"ok": false`, trả về `error.code` và `error.message`, dừng.
 3. Đánh giá từ `summary`/`mesh_report.json` (không in nguyên danh sách):
    - `watertight`, `boundary_edges`, `boundary_loops`: lỗ hở; liệt kê tối đa 10 ID `E…`.
@@ -23,3 +23,5 @@ Quy trình:
 5. Không sửa file nào ngoài những gì `mesh_prep.py` ghi. Có thể xem `work/preview_3d.png` chỉ khi kết quả mơ hồ.
 
 Báo cáo (tiếng Việt, dưới 12 dòng): số đỉnh/mặt/cạnh, mức độ phức tạp, vấn đề kèm ID, kết luận, và bước tiếp theo (thường `/unfold <ten>`).
+
+Nếu `warnings` có `UP_AXIS_SUSPECT`: báo nguyên lệnh trong `message` (`/prep <ten> --up y` hoặc `--up z`), không tự xoay; người dùng quyết định.

@@ -327,7 +327,7 @@ def pair_problems(u, allow_hidden=False):
     by_edge = {e["id"]: e for e in u["edges"]}
     if sorted(i for e in u["edges"] for i in pair_ids(e)) != sorted(ids):
         out.append("edges and pairs do not match one to one")
-    slits = {w.get("pair") for w in u["warnings"] if w["code"] == "SLIT"}
+    slits = {w.get("pair") for w in u["warnings"] if w["code"] in ("SLIT", "FLAP_AUTO_HIDDEN")}
     pts = points_by_face(u)
     for p in u["pairs"]:
         pid, flap = p["id"], p["flap"]
@@ -527,6 +527,23 @@ def test_self_label_measurement(ref):
     assert any("P999" in x for x in problems)
 
 
+def test_self_padding_uses_true_shapes():
+    def ell(dx=0.0, dy=0.0, turn=False):
+        pts = np.array([[0, 0], [130, 0], [130, 20], [20, 20], [20, 230], [0, 230]], float)
+        if turn:
+            pts = np.array([190.0, 250.0]) - pts  # turned 180 degrees
+        tri = [pts[[0, 1, 2]], pts[[0, 2, 3]], pts[[0, 3, 4]], pts[[0, 4, 5]]]
+        return [Polygon(t + [dx, dy]) for t in tri]
+    a, b = ell(), ell(turn=True)          # interlocked: bboxes overlap, shapes 40 mm apart
+    assert bounds(a)[2] > bounds(b)[0] and not padding_problems([("I1", a), ("I2", b)], 4.0)
+    assert padding_problems([("I1", a), ("I2", b)], 40.5)
+    near = ell(dx=133.0)                  # 3 mm right of the horizontal arm
+    assert any("3 mm apart" in x for x in padding_problems([("I1", a), ("I2", near)], 4.0))
+    noisy = ell(dx=130.0 + 1e-13)         # touching, with float noise
+    assert padding_problems([("I1", a), ("I2", noisy)], 4.0)
+    assert not padding_problems([("I1", a), ("I2", near)], 3.0)
+
+
 def test_self_detects_mirrored_triangle(ref):
     t = ref[0]["islands"][0]["triangles"][0]
     t["points"] = [[-x, y] for x, y in t["points"]]
@@ -653,10 +670,6 @@ def test_self_detects_bad_packing_and_unreported_flap_overlap(ref):
     lay = {"paper": {"name": "A4"}, "padding_mm": 4.0, "placements": [pl], "pages": [{"number": 1, "islands": ["I1"]}]}
     u["islands"] = u["islands"][:1]
     check(packing_problems(u, lay))
-    twin = {**pl, "tx": pl["tx"] + w + 3, "x": pl["x"] + w + 3}
-    both = {**lay, "placements": [pl, twin]}
-    assert any("3 mm apart" in p for p in packing_problems(u, both))
-    assert not any("apart" in p for p in packing_problems(u, {**both, "padding_mm": 3.0}))
     pl["ty"] -= 1
     pl["y"] -= 1
     assert any("furniture strip" in p for p in packing_problems(u, lay))
@@ -1042,6 +1055,28 @@ def placed(u, pl):
     return [Polygon(np.array(q.exterior.coords)[:-1] @ R.T + [pl["tx"], pl["ty"]]) for q in footprint(u, pl["island"])]
 
 
+def padding_problems(items, padding):
+    """Exact distance between true footprints (faces + visible flaps) of islands on one page.
+
+    ``items`` = [(island, [shapely polygons])]. Bounding boxes may overlap; only the
+    polygons' distance counts. Polygon distance has no float-noise problem, unlike areas.
+    """
+    out = []
+    pieces = [(name, q) for name, polys in items for q in polys]
+    tree = STRtree([q for _, q in pieces])
+    gaps = {}
+    for i, (a, q) in enumerate(pieces):
+        for j in tree.query(q.buffer(padding + 1e-3, join_style=2)):
+            b, r = pieces[int(j)]
+            if b != a:
+                key = tuple(sorted((a, b)))
+                gaps[key] = min(gaps.get(key, math.inf), q.distance(r))
+    for (a, b), gap in sorted(gaps.items()):
+        if gap < padding - 1e-6:
+            out.append(f"{a} and {b} are {gap:g} mm apart, padding is {padding}")
+    return out
+
+
 def packing_problems(u, lay, margin=10.0):
     out = []
     W, H = {"A4": (210.0, 297.0), "Letter": (215.9, 279.4)}[lay["paper"]["name"]]
@@ -1064,13 +1099,9 @@ def packing_problems(u, lay, margin=10.0):
                        + (" without an ON_FURNITURE warning" if p["locked"] else ""))
         by_page[p["page"]].append((p["island"], polys))
         if not p["locked"]:
-            auto[p["page"]].append((p["island"], box))
+            auto[p["page"]].append((p["island"], polys))
     for page, items in auto.items():
-        for k, (i, a) in enumerate(items):
-            for j, b in items[k + 1:]:
-                gap = float(np.linalg.norm(np.maximum(0, np.maximum(a[:2] - b[2:], b[:2] - a[2:]))))
-                if gap < lay["padding_mm"] - 1e-6:
-                    out.append(f"page {page}: {i} and {j} are {gap:g} mm apart, padding is {lay['padding_mm']}")
+        out += [f"page {page}: {x}" for x in padding_problems(items, lay["padding_mm"])]
     for page, items in by_page.items():
         pieces = [(name, q) for name, polys in items for q in polys]
         for i, j, area in overlapping([q for _, q in pieces], group=[name for name, _ in pieces]):
@@ -2085,3 +2116,96 @@ def test_show_pairs_beyond_200(clone):
     full = listing("--all")
     ids = [x["id"] for x in (full["items"] if isinstance(full, dict) else full)]
     assert sorted(ids) == sorted(x["id"] for x in p.read_unfold()["pairs"]), f"--all returned {len(ids)} of {total}"
+
+
+# ==========================================================================
+# True-shape nesting (contract section 7)
+# ==========================================================================
+
+def thin_ell(arm=20.0, long=180.0, short=180.0, thickness=2.0):
+    """Flat L plate in mm (height = thickness, so scale 1). Profile CCW in XY, extruded along +Z."""
+    prof = [(0, 0), (short, 0), (short, arm), (arm, arm), (arm, long), (0, long)]
+    n = len(prof)
+    v = np.array([[x, y, 0.0] for x, y in prof] + [[x, y, thickness] for x, y in prof])
+    fan = [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)]  # the L is star-shaped from corner 0
+    f = [[a, c, b] for a, b, c in fan] + [[n + a, n + b, n + c] for a, b, c in fan]
+    for i in range(n):
+        j = (i + 1) % n
+        f += [[i, j, n + j], [i, n + j, n + i]]
+    f = np.array(f, dtype=np.int64)
+    assert volume_3d(v, f) > 0
+    return v, f
+
+
+def min_bbox_area(polys):
+    pts = np.vstack([ring_of(q) for q in polys])
+    best = math.inf
+    for deg in np.arange(0.0, 180.0, 0.25):
+        t = math.radians(deg)
+        q = pts @ np.array([[math.cos(t), math.sin(t)], [-math.sin(t), math.cos(t)]])
+        best = min(best, float(np.prod(np.ptp(q, axis=0))))
+    return best
+
+
+def test_nesting_beats_bounding_boxes(new_project):
+    """One thin L plate with equal arms (180 mm long, 20 mm wide): its top and bottom caps
+    are L islands whose bbox (180 x 180 mm, larger at any other angle) exceeds half the
+    printable area (190 x 253 mm), so no bbox packer can put both caps on one page.
+    With equal arms the mirrored bottom cap is just a rotated L, and two Ls turned 180 degrees
+    to each other interlock on one page with about 53 mm to spare, room enough for 5 mm flaps
+    and 4 mm padding. Cuts between caps and walls are forced so each cap is its own island
+    whatever strategy unfold picks; the 2 mm wall strips are small."""
+    v, f = thin_ell()
+    p = new_project("ell_plate", (v, f), 2.0)
+    p.prep()
+    V, F = p.mesh()
+    normals = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    cap = np.abs(normals[:, 2]) > 0.5 * np.linalg.norm(normals, axis=1)
+    cuts = {eid: "force_cut" for eid, (_, users) in edge_map(F).items() if len({bool(cap[x[0]]) for x in users}) == 2}
+    st = p.state()
+    st["overrides"]["edges"] = cuts
+    p.run("unfold", st)
+    p.run("pack_layout")
+    u, lay = p.read_unfold(), p.read_layout()
+    x0, y0, x1, y1 = common.printable_rect("A4", 10.0)
+    half = (x1 - x0) * (y1 - y0) / 2
+    big = [i["id"] for i in u["islands"] if min_bbox_area(footprint(u, i["id"])) > half]
+    assert len(big) >= 2, "precondition: two islands whose bboxes cannot share a page"
+    # precondition: an interlocked placement of the two caps exists (opposite corners, 90 deg turns)
+    def corner_place(island, deg, corner):
+        polys = [Polygon(ring_of(q) @ np.array([[math.cos(math.radians(deg)), math.sin(math.radians(deg))],
+                                                  [-math.sin(math.radians(deg)), math.cos(math.radians(deg))]]))
+                 for q in footprint(u, island)]
+        bx = bounds(polys)
+        shift = [x0 - bx[0], y0 - bx[1]] if corner == "low" else [x1 - bx[2], y1 - bx[3]]
+        return [Polygon(ring_of(q) + shift) for q in polys]
+    feasible = [(d1, d2) for d1 in (0, 90, 180, 270) for d2 in (0, 90, 180, 270)
+                if not padding_problems([(big[0], corner_place(big[0], d1, "low")),
+                                         (big[1], corner_place(big[1], d2, "high"))], lay["padding_mm"])]
+    assert feasible, "precondition: the two caps should interlock on one page"
+    check(packing_problems(u, lay))
+    pages_of_big = {pl["page"] for pl in lay["placements"] if pl["island"] in big}
+    assert len(lay["pages"]) < len(big) or len(pages_of_big) < len(big), \
+        f"{len(lay['pages'])} pages; bbox-only packing needs at least {len(big)} for {big}"
+    assert len(pages_of_big) == 1, f"the two L caps should interlock on one page, got pages {sorted(pages_of_big)}"
+
+
+@pytest.mark.parametrize("case", ["ring", "torus"])
+def test_packing_is_deterministic(case, clone):
+    p = clone(case, "pack")
+    first = p.paths.layout.read_bytes()
+    p.run("pack_layout")
+    assert p.paths.layout.read_bytes() == first, "re-running pack must give a byte-identical layout.json"
+
+
+def test_pack_time_icosphere(clone, capsys):
+    import time
+    p = clone("icosphere")
+    start = time.perf_counter()
+    p.run("pack_layout")
+    took = time.perf_counter() - start
+    n = len(p.read_unfold()["islands"])
+    with capsys.disabled():
+        print(f"\n[timing] pack_layout icosphere (320 faces, {n} islands): {took:.2f} s")
+    assert took < 20.0, f"pack_layout took {took:.2f} s for {n} islands"
+    check(packing_problems(p.read_unfold(), p.read_layout()))

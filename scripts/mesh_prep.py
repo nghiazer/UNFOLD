@@ -445,9 +445,12 @@ def _load_mesh(path: Path, root: Path, up: str) -> RawMesh:
     else:
         raw = _load_trimesh_scene(path, ext)
     # axes: glTF is Y-up by specification; OBJ/STL are Z-up unless --up y
-    if raw.source_up == "y" or up == "y":
+    # --up z on a glTF means "the file is really Z-up": skip the rotation
+    if (raw.source_up == "y" and up != "z") or up == "y":
         raw.vertices = np.stack([raw.vertices[:, 0], -raw.vertices[:, 2], raw.vertices[:, 1]], axis=1)
         raw.source_up = "y"
+    else:
+        raw.source_up = "z"
     return raw
 
 
@@ -1132,6 +1135,28 @@ def _blender_decimate(V: np.ndarray, F: np.ndarray, target: int, exe: Path) -> t
 # run
 # ==========================================================================
 
+UP_RATIO = 1.15
+
+
+def _up_axis_suspect(V: np.ndarray, name: str, source_up: str, explicit: bool):
+    """Warn when the normalized model is much longer along Y than along Z (probably lying down).
+
+    Y-tall only: the fix is a single flag (the source's Z becomes Y after the swap, and back).
+    """
+    ext = V.max(axis=0) - V.min(axis=0)
+    x, y, z = (float(e) for e in ext)
+    if not (y >= UP_RATIO * z and y >= x):
+        return None
+    flag = "--up z" if source_up == "y" else "--up y"
+    src = "Y-up" if source_up == "y" else "Z-up"
+    how = "bạn đã chọn trục này" if explicit else "đây là mặc định theo định dạng file"
+    msg = (f"Mô hình dài theo Y ({y:.4g}) hơn hẳn theo Z ({z:.4g}), có thể đang nằm ngang "
+           f"(file được coi là {src}; {how}). Nếu trục lên thật sự là "
+           f"{'Z của file gốc' if source_up == 'y' else 'Y của file gốc'}, chạy lại: /prep {name} {flag}. "
+           f"Nếu không, bỏ qua cảnh báo; /unfold --height sẽ co theo chiều cao Z hiện tại.")
+    return warn("UP_AXIS_SUSPECT", msg, size=[x, y, z], suggested_flag=flag, up_explicit=explicit, source_up=source_up)
+
+
 def _locate_source(paths, state) -> Path:
     rel = state.get("source_file")
     cands: list[Path] = []
@@ -1192,7 +1217,7 @@ def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_re
     return True
 
 
-def run(name, weld_epsilon=None, up="z", decimate=None, blender=None) -> dict:
+def run(name, weld_epsilon=None, up=None, decimate=None, blender=None) -> dict:
     paths = common.get_paths(name)
     state = common.load_state(paths)
     settings = state.get("settings") or {}
@@ -1204,8 +1229,9 @@ def run(name, weld_epsilon=None, up="z", decimate=None, blender=None) -> dict:
     if not (0 <= eps_rel < 0.1):
         raise UnfoldError("BAD_EPSILON", f"weld_epsilon phải nằm trong [0, 0.1) (tương đối theo đường chéo bbox), nhận {weld_epsilon!r}.",
                           {"weld_epsilon": weld_epsilon})
-    up = str(up).lower()
-    if up not in ("z", "y"):
+    explicit_up = up is not None          # None = automatic (glTF Y-up, others Z-up)
+    up = str(up).lower() if explicit_up else None
+    if explicit_up and up not in ("z", "y"):
         raise UnfoldError("BAD_UP", f"--up chỉ nhận z hoặc y, nhận {up!r}.", {"up": up})
     if decimate is not None:
         if isinstance(decimate, bool) or int(decimate) != decimate or decimate < 4:
@@ -1294,6 +1320,10 @@ def run(name, weld_epsilon=None, up="z", decimate=None, blender=None) -> dict:
     if an["bodies"] > 1:
         warnings.append(warn("MULTIPLE_BODIES", f"Lưới gồm {an['bodies']} thân rời nhau.", count=an["bodies"]))
 
+    sus = _up_axis_suspect(V, name, raw.source_up, explicit_up)
+    if sus:
+        warnings.append(sus)
+
     # ---- write files ----
     paths.work.mkdir(parents=True, exist_ok=True)
     common.write_normalized(paths.normalized, V, F)
@@ -1356,7 +1386,8 @@ def _cli(argv: list[str]) -> dict:
     ap.add_argument("name", help="tên project")
     ap.add_argument("--weld-epsilon", type=float, default=None,
                     help="ngưỡng hàn đỉnh, tương đối theo đường chéo bbox (mặc định lấy từ state.json, 1e-5)")
-    ap.add_argument("--up", choices=["z", "y"], default="z", help="trục lên của OBJ/STL (glTF luôn là Y-up)")
+    ap.add_argument("--up", choices=["z", "y"], default=None,
+                    help="trục lên của file nguồn: mặc định glTF là Y-up, còn lại Z-up; --up z cho glTF thực ra Z-up")
     ap.add_argument("--decimate", type=int, default=None, metavar="N", help="giảm xuống khoảng N mặt bằng Blender")
     ap.add_argument("--blender", default=None, metavar="PATH", help="đường dẫn Blender (mặc định tự tìm)")
     ns = ap.parse_args(argv)

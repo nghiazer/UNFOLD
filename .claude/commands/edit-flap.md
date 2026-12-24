@@ -10,4 +10,5 @@ Quy ước: gọi Python bằng `.venv/bin/python` (Windows: `.venv/Scripts/pyth
 2. Chạy `scripts/project.py flap <ten> <flip|hide|show> <pair_id>`.
 3. Khi `ok`: chạy `scripts/project.py show <ten> <pair_id>` và báo `flap.island`, `flap.flipped`, `flap.hidden`, `flap.overlaps`, cảnh báo `FLAP_OVERLAP` còn lại. Nhắc: mỗi cặp phải còn đúng một tai dán; nếu `hide` thì phía còn lại không tự có tai dán, người dùng phải tự biết mép đó dán bằng cách khác.
 4. Nếu `flip` vẫn còn `overlaps`, đề xuất `hide` hoặc đổi đường cắt bằng `/edit-seam`.
+   Cặp có `flap.auto_hidden: true` (cảnh báo `FLAP_AUTO_HIDDEN`) là do unfold tự ẩn vì không còn chỗ ở cả hai phía; `show` hoặc `flip` làm tai dán hiện lại nhưng thường sẽ chồng (`FLAP_OVERLAP`), `flip` lần nữa thì trở về tự ẩn.
 5. `ok: false`: báo mã lỗi và dừng (state không đổi).
