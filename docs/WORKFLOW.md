@@ -206,7 +206,7 @@ An error (`"ok": false`) stops the command and changes nothing. A warning lets y
 | `UV_RELEASED` (warning) | prep | UVs of untextured materials were given up; they keep their flat colour |
 | `UV_DROPPED` (warning) | prep | UVs and materials are gone (Blender or `--drop-uv`) |
 | `UV_SET_MISSING` (warning) | prep | The glTF file lacks the UVs its texture needs; those faces print blank. Export the model again with its UVs |
-| `TEXTURE_MISSING` (warning) | edit-artwork, preview, export | The image is missing, unreadable or over 100 megapixels, so the flat colour is printed. Fix it in the source model and create the project again |
+| `TEXTURE_MISSING` (warning) | prep, edit-artwork, preview, export | The image is missing, unreadable or over 100 megapixels, so the flat colour is printed. Fix it in the source model and create the project again |
 | `JOIN_*` | edit-seam | See the table under `/edit-seam`; pick another edge |
 | `ID_NOT_FOUND`, `UNKNOWN_ID` | show, edit-* | The ID does not exist; check the preview again |
 | `UP_AXIS_SUSPECT` (warning) | prep | Type the exact command in the message if the model is lying down |

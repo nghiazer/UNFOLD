@@ -108,6 +108,8 @@ def check_source(paths) -> dict:
                 raise ValueError(c)
             if m.get("image") is not None and not isinstance(m["image"], str):
                 raise ValueError(m["image"])
+            if m.get("missing_image") is not None and not isinstance(m["missing_image"], str):
+                raise ValueError(m["missing_image"])
             _alpha_of(m)
         for rec in data["faces"]:
             uv = np.asarray(rec["uv"], dtype=float)
@@ -215,6 +217,10 @@ class _Texture:
                 self.warning = warn(
                     "TEXTURE_MISSING", f"Image {material['image']} of material {material.get('name')} {err}; "
                     "the material is printed in its flat colour.", material=material.get("name"), image=material["image"])
+        elif material.get("missing_image"):                 # /prep did not find the file
+            self.warning = warn(
+                "TEXTURE_MISSING", f"Image {material['missing_image']} of material {material.get('name')} was not found by /prep; "
+                "the material is printed in its flat colour.", material=material.get("name"), image=material["missing_image"])
         if pixels is None:
             pixels = np.full((1, 1, 4), 255, np.uint8)
         elif fmt == ".obj":
@@ -540,7 +546,11 @@ def page_artwork_report(source: Source, unfold: dict, layout: dict, page_number:
             rest = [shapely.Polygon(q) for j in maps if j != i for q in [*outline[j], *flaps[j].values()]]
             _bleed(sheet, maps[i], sides[i], flaps[i], shapely.STRtree(rest) if rest else None, bleed_mm,
                    float(layout.get("padding_mm", 0.0)) / 2)
-    warnings = [w for m in sorted(used) if (w := source.texture(m).warning)]
+    warnings: list[dict] = []
+    for m in sorted(used):
+        w = source.texture(m).warning
+        if w and w not in warnings:              # glTF primitives that share a material have an entry each
+            warnings.append(w)
     return sheet.image(), warnings
 
 

@@ -13,6 +13,7 @@ import re
 import struct
 import zlib
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 import numpy as np
 import pytest
@@ -25,6 +26,7 @@ import export_print
 import render_preview
 import sample_meshes
 from common import UnfoldError
+from conftest import Project
 
 SVG = "{http://www.w3.org/2000/svg}"
 XLINK = "{http://www.w3.org/1999/xlink}"
@@ -581,6 +583,82 @@ def test_largest_image_is_decoded(textured, monkeypatch):
     assert artwork.Source(p.paths).texture(0).warning is None
     monkeypatch.setattr(artwork, "MAX_IMAGE_PIXELS", 1199)
     assert artwork.Source(p.paths).texture(0).warning["code"] == "TEXTURE_MISSING"
+
+
+def cube_files(folder, kind: str, image: str, buffer: str = "cube.bin") -> None:
+    """The cube as model.obj + model.mtl, or model.gltf + ``buffer``; ``image`` as written in the file."""
+    if kind == "obj":
+        (folder / "model.obj").write_text(cube_obj(), encoding="utf-8")
+        (folder / "model.mtl").write_text(f"newmtl skin\nKd 0 1 0\nmap_Kd {image}\n", encoding="utf-8")
+        return
+    glb = cube_glb(b"", factor=(0.0, 1.0, 0.0, 1.0) if "gone" in image else (1.0, 1.0, 1.0, 1.0))
+    size = struct.unpack("<I", glb[12:16])[0]
+    doc = json.loads(glb[20:20 + size])
+    doc["images"], doc["buffers"][0]["uri"] = [{"uri": image}], buffer
+    (folder / "model.gltf").write_text(json.dumps(doc), encoding="utf-8")
+    (folder / unquote(buffer)).write_bytes(glb[28 + size:])
+
+
+def new_to_export(cli, folder, kind: str):
+    """Every step through the command line. -> (project, {step: TEXTURE_MISSING warnings})"""
+    name, found = f"art{next(_counter)}", {}
+    for step, *args in (("new", "project", "new", name, folder / f"model.{kind}"), ("prep", "mesh_prep", name),
+                        ("unfold", "unfold", name, "--height", 40), ("pack", "pack_layout", name),
+                        ("on", "project", "artwork", name, "on"), ("preview", "render_preview", name),
+                        ("export", "export_print", name)):
+        code, out = cli(*args)
+        assert code == 0, out
+        found[step] = [(w["material"], w["image"]) for w in out["warnings"] if w["code"] == "TEXTURE_MISSING"]
+    return Project(name), found
+
+
+@pytest.mark.parametrize("kind, image", [("obj", "gone skin.png"), ("gltf", "gone%20skin.png")])
+def test_missing_file_is_reported_from_new_to_export(cli, projects_root, tmp_path, kind, image):
+    cube_files(tmp_path, kind, image)
+    p, found = new_to_export(cli, tmp_path, kind)
+    once = [("skin", "gone skin.png")]
+    assert found == {"new": [], "prep": once, "unfold": [], "pack": [], "on": once, "preview": once, "export": once}
+    assert common.read_json(p.paths.uv_source)["materials"][0]["missing_image"] == "gone skin.png"
+    assert colours_of(sheet(p)) == {(0, 255, 0)}
+
+
+def test_encoded_names_from_new_to_export(cli, projects_root, tmp_path):
+    """Percent-encoded image and buffer: the same print as with plain names."""
+    sheets = []
+    for image, buffer in (("skin.png", "cube.bin"), ("my%20s%C6%A1n.png", "my%20d%E1%BB%AF%20li%E1%BB%87u.bin")):
+        folder = tmp_path / f"src{len(sheets)}"
+        folder.mkdir()
+        cube_files(folder, "gltf", image, buffer)
+        uv_image().save(folder / unquote(image))
+        p, found = new_to_export(cli, folder, "gltf")
+        assert not any(found.values())
+        assert (p.paths.input / unquote(image)).is_file() and (p.paths.input / unquote(buffer)).is_file()
+        assert "missing_image" not in common.read_json(p.paths.uv_source)["materials"][0]
+        sheets.append(sheet(p))
+    assert len(colours_of(sheets[0])) > 100 and np.array_equal(*map(np.asarray, sheets))
+
+
+def test_missing_image_shared_by_two_entries_is_reported_once(textured):
+    """glTF primitives with the same material have an entry each in uv_source.json."""
+    p = textured()
+
+    def split(data):
+        data["materials"] = [{"name": "skin", "image": None, "base_color": None, "missing_image": "gone.png"}] * 2
+        for r in data["faces"]:
+            r["material"] = r["face"] % 2
+    edit_source(p, split)
+    switch(p)
+    for script in ("render_preview", "export_print"):
+        found = [w for w in p.run(script)["warnings"] if w["code"] == "TEXTURE_MISSING"]
+        assert [(w["material"], w["image"]) for w in found] == [("skin", "gone.png")], script
+
+
+def test_malformed_missing_image(textured):
+    p = textured()
+    edit_source(p, material(image=None, missing_image=["x"]))
+    with pytest.raises(UnfoldError) as err:
+        artwork.check_source(p.paths)
+    assert err.value.code == "NO_UV" and err.value.details["reason"] == "invalid"
 
 
 # --------------------------------------------------------------------------

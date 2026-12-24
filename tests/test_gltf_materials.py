@@ -264,3 +264,126 @@ def test_obj_has_no_gltf_fields(new_project, tmp_path):
     p.run("mesh_prep")
     data = json.loads(p.paths.uv_source.read_text(encoding="utf-8"))
     assert [sorted(m) for m in data["materials"]] == [["base_color", "image", "name"]]
+
+
+# --------------------------------------------------------------------------
+# Files next to a .gltf: missing images, percent-encoded names
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def prep_files(projects_root):
+    """prep_files(doc, image uri, buffer uri, {path below input/: bytes}) -> (result or error, materials)."""
+    def run(d: Doc, image, buffer="model.bin", files=None):
+        import mesh_prep
+        name = f"gltfmat{next(_n)}"
+        root = projects_root / name
+        for sub in ("input", "work", "output"):
+            (root / sub).mkdir(parents=True)
+        d.json["images"] = [{"uri": image}]
+        d.write(root / "input", "gltf")
+        for f in ("tex.png", "model.bin"):
+            (root / "input" / f).unlink()
+        doc = json.loads((root / "input" / "model.gltf").read_text(encoding="utf-8"))
+        doc["buffers"][0]["uri"] = buffer
+        (root / "input" / "model.gltf").write_text(json.dumps(doc), encoding="utf-8")
+        for rel, data in ({"model.bin": d.bin} | (files or {})).items():
+            (root / "input" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / "input" / rel).write_bytes(data)
+        (root / "state.json").write_text(json.dumps(common.default_state(name, "input/model.gltf")), encoding="utf-8")
+        try:
+            res = mesh_prep.run(name, up="z")
+        except common.UnfoldError as err:
+            return err, None
+        return res, json.loads((root / "work" / "uv_source.json").read_text(encoding="utf-8"))["materials"]
+    return run
+
+
+def one_quad() -> Doc:
+    d = Doc()
+    d.mesh(d.quad(d.material("m"), {0: UV0}))
+    return d
+
+
+def lost(res) -> list[tuple]:
+    return [(w["material"], w["image"]) for w in res["warnings"] if w["code"] == "TEXTURE_MISSING"]
+
+
+def test_missing_image_is_reported_once_per_material(prep_files):
+    d = Doc()
+    shared, spare = d.material("shared"), d.material("spare")
+    no_uv = d.material("no uv", tex={"texCoord": 3})
+    d.mesh(d.quad(shared, {0: UV0}), d.quad(shared, {0: UV0}, dx=2), d.quad(no_uv, {0: UV0}, dx=4),
+           nodes=({}, {"translation": [0, 5, 0]}))
+    assert spare == 1                                        # in the file, on no face
+    res, materials = prep_files(d, "my%20tex.png")
+    assert lost(res) == [("shared", "my tex.png")]
+    assert {(m["name"], m.get("missing_image")) for m in materials} == {("shared", "my tex.png"), ("no uv", None)}
+    assert all("missing_image" not in m for m in materials if m["name"] == "no uv")
+
+
+@pytest.mark.parametrize("uri, file", [
+    ("my%20tex.png", "my tex.png"), ("my tex.png", "my tex.png"),
+    ("t%C3%AAn%20%E1%BA%A3nh/caf%C3%A9.png", "tên ảnh/café.png"),
+    ("100%25.png", "100%.png"), ("100%.png", "100%.png"),
+    ("my%20tex.png", "my%20tex.png"), ("a%2Fb.png", "a%2Fb.png"),        # really called that
+    ("maps%5Ctex.png", "maps/tex.png"),                                  # as project.py new reads it
+])
+def test_encoded_image_names(prep_files, uri, file):
+    res, materials = prep_files(one_quad(), uri, files={file: PNG})
+    assert materials[0]["image"] == "work/texture_0.png" and "missing_image" not in materials[0] and lost(res) == []
+
+
+@pytest.mark.parametrize("uri, file", [("my%20data.bin", "my data.bin"), ("d%E1%BB%AF%20li%E1%BB%87u.bin", "dữ liệu.bin"),
+                                       ("my%20data.bin", "my%20data.bin")])
+def test_encoded_buffer_names(prep_files, uri, file):
+    d = one_quad()
+    res, _ = prep_files(d, "tex.png", uri, {file: d.bin, "tex.png": PNG})
+    assert not isinstance(res, Exception), res
+    assert res["summary"]["faces"] == 2 and lost(res) == []
+
+
+def test_decoded_name_wins_over_the_literal_one(prep_files):
+    d = one_quad()
+    broken = b"\0" * len(d.bin)
+    res, _ = prep_files(d, "tex.png", "my%20data.bin", {"my data.bin": d.bin, "my%20data.bin": broken, "tex.png": PNG})
+    assert not isinstance(res, Exception) and res["summary"]["faces"] == 2
+
+
+def test_data_uris_are_untouched(prep_files):
+    import base64
+    d = one_quad()
+    res, materials = prep_files(d, "data:image/png;base64," + base64.b64encode(PNG).decode(),
+                                "data:application/octet-stream;base64," + base64.b64encode(d.bin).decode())
+    assert materials[0]["image"] == "work/texture_0.png" and lost(res) == []
+
+
+ESCAPES = ["../secret", "%2e%2e%2fsecret", "%2E%2E/secret", "..%2Fsecret", "..%5Csecret", "%2e%2e%5csecret", "..\\secret",
+           "sub%2F..%2F..%2Fsecret", "{abs}", "%2F{abs}", "file://{abs}", "link", "li%6Ek", "secret%00", "%252e%252e%252fsecret"]
+
+
+@pytest.mark.parametrize("uri", ESCAPES)
+@pytest.mark.parametrize("what", ["image", "buffer"])
+def test_no_way_out_of_the_folder(prep_files, projects_root, monkeypatch, uri, what):
+    """The file outside is a perfectly good image or buffer, so reading it would show."""
+    d = one_quad()
+    outside = projects_root / f"outside{next(_n)}"
+    outside.write_bytes(PNG if what == "image" else d.bin)
+    uri = uri.replace("{abs}", outside.as_posix().replace("/", "%2F"))
+    write = Doc.write
+
+    def write_and_plant(self, folder, ext):                  # input/../secret, and a link that leads there
+        out = write(self, folder, ext)
+        (folder.parent / "secret").write_bytes(outside.read_bytes())
+        (folder / "sub").mkdir()
+        (folder / "link").symlink_to(outside)
+        return out
+    monkeypatch.setattr(Doc, "write", write_and_plant)
+    if what == "image":
+        res, materials = prep_files(d, uri)
+        assert materials[0]["image"] is None and materials[0]["missing_image"] and len(lost(res)) == 1
+        text = json.dumps([res, materials])
+    else:
+        res, _ = prep_files(d, "tex.png", uri, {"tex.png": PNG})
+        assert isinstance(res, common.UnfoldError) and res.code == "MESH_UNREADABLE"
+        text = res.message
+    assert str(projects_root) not in text and projects_root.as_posix().replace("/", "%2F") not in text

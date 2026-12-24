@@ -178,6 +178,15 @@ def _clean_ref(text: str) -> str:
     return text.strip().strip('"').strip().replace("\\", "/")
 
 
+def _shown_name(ref: str) -> str:
+    """A file name from the source as shown in messages and files: an absolute path, which would
+    give away folders of somebody's computer, is cut down to the file name."""
+    ref = ref.replace("\\", "/")
+    if re.search(r"(?:^|\s)(?:/|~|[a-z]:|file:)", ref, re.IGNORECASE):
+        return ref.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    return re.sub(r"(?<!:)/{2,}", "/", ref)      # some exporters double their backslashes
+
+
 def _map_name(text: str) -> str:
     """File name of a ``map_*`` statement without its options; it may contain spaces."""
     rest = text.strip()
@@ -367,9 +376,9 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
                     try:
                         image = cand.resolve().relative_to(root.resolve()).as_posix()
                     except ValueError:
-                        image = None
-                else:
-                    missing = _map_name(d["map"])
+                        image = None         # outside the project: never copied, never read
+                if image is None:
+                    missing = _shown_name(_map_name(d["map"]))
         materials.append({"name": name, "image": image, "base_color": color, "_missing": missing})
     return RawMesh(
         V, F, uv_arr, np.array(tri_m, dtype=np.int64), materials,
@@ -443,6 +452,42 @@ def _read_gltf(path: Path, ext: str) -> tuple[dict, bytes] | None:
         return None                  # trimesh reports what is wrong with the file
 
 
+def _gltf_file(folder: Path, uri: str) -> Path | None:
+    """The file in ``folder`` that a relative glTF URI means, or None.
+
+    URIs are percent-encoded; a file whose real name is the encoded text is taken when there is no
+    decoded one.  Checked after decoding, with the rules of ``project.py new``: no absolute path, no
+    "..", and the real path, symlinks followed, stays in the folder.
+    """
+    if uri.startswith("data:") or "://" in uri:
+        return None
+    for name in dict.fromkeys((unquote(uri), uri)):
+        ref = Path(_clean_ref(name))
+        try:
+            if not ref.parts or ref.is_absolute() or ".." in ref.parts:
+                continue
+            found = folder / ref
+            if found.is_file() and found.resolve().is_relative_to(folder.resolve()):
+                return found
+        except (OSError, ValueError):        # a name no file can have
+            continue
+    return None
+
+
+def _gltf_resolver(trimesh, path: Path):
+    """Gives trimesh the buffers and images next to ``path``."""
+    class Resolver(trimesh.resolvers.FilePathResolver):
+        def get(self, name):
+            found = _gltf_file(path.parent, name)
+            if found is not None:
+                return found.read_bytes()
+            try:
+                return super().get(name)     # looks for the bare file name too; stays in the folder
+            except (OSError, ValueError):
+                raise FileNotFoundError(f"{_shown_name(unquote(name))} not found next to the model") from None
+    return Resolver(str(path))
+
+
 def _gltf_material(doc: dict, prim: dict, folder: Path) -> dict | None:
     """What the material of a primitive says about its base colour (None = no material)."""
     index = prim.get("material")
@@ -473,10 +518,10 @@ def _gltf_material(doc: dict, prim: dict, folder: Path) -> dict | None:
             texture = doc["textures"][tex["index"]]
             webp = (texture.get("extensions") or {}).get("EXT_texture_webp") or {}
             uri = doc["images"][webp.get("source", texture.get("source"))].get("uri")
-            if uri and not uri.startswith("data:") and not (folder / unquote(uri)).is_file():
-                out["missing"] = unquote(uri)
-        except (KeyError, IndexError, TypeError, OSError):
-            pass                     # only used to word a warning
+            if uri and not uri.startswith("data:") and _gltf_file(folder, uri) is None:
+                out["missing"] = _shown_name(unquote(uri))       # unless trimesh finds it after all
+        except (KeyError, IndexError, TypeError, AttributeError):
+            pass                     # malformed texture: trimesh ignores it too
     return out
 
 
@@ -536,7 +581,7 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
         if gltf is not None:
             prims = _gltf_primitives(gltf[0], path.parent)
             loaded = trimesh.load(_gltf_stream(*gltf, ext), file_type=ext[1:], force="scene", process=False,
-                                  resolver=trimesh.resolvers.FilePathResolver(str(path)))
+                                  resolver=_gltf_resolver(trimesh, path))
         else:
             loaded = trimesh.load(str(path), force="scene", process=False)
     except Exception as exc:  # noqa: BLE001
@@ -1416,14 +1461,20 @@ def _uv_released_warning(raw: RawMesh, mat_idx: np.ndarray, flat: list[int], fac
     return warn("UV_RELEASED", msg, faces=faces, materials=names)
 
 
-def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_rel: str) -> bool:
-    """Write work/uv_source.json; returns True if written (and extracts embedded images)."""
+def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_rel: str) -> list[dict] | None:
+    """Write work/uv_source.json (and extract embedded images); returns the TEXTURE_MISSING warnings.
+
+    None if there are no UVs and so nothing was written.  Only materials of faces with UVs count as
+    used: without UVs a texture cannot be printed, whether its file is there or not.
+    """
     UV = cl.UV
     if UV is None:
-        return False
+        return None
     ok = np.isfinite(UV).all(axis=(1, 2))
     if not ok.any():
-        return False
+        return None
+    used = set(cl.MAT[ok].tolist())
+    lost: list[dict] = []
     mats = []
     for k, mat in enumerate(raw.materials):
         entry = {"name": mat.get("name") or f"material{k}", "image": mat.get("image"),
@@ -1439,6 +1490,14 @@ def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_re
                 entry["image"] = None
         if "alpha_mode" in mat:
             entry.update(alpha_mode=mat["alpha_mode"], alpha_cutoff=mat["alpha_cutoff"])
+        gone = mat.get("_missing")
+        if gone and k in used and entry["image"] is None:
+            entry["missing_image"] = gone
+            one = warn("TEXTURE_MISSING", f"Image {gone} of material {entry['name']} was not found, so the material has only its "
+                       "flat colour. To print the texture, restore the file next to the original model and create the project "
+                       "again with /new-model.", material=entry["name"], image=gone)
+            if one not in lost:              # primitives that share a material have an entry each
+                lost.append(one)
         mats.append(entry)
     mat_idx = cl.MAT.copy()
     if (mat_idx[ok] < 0).any():
@@ -1453,7 +1512,7 @@ def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_re
     common.write_json(paths.uv_source, {
         "version": 1, "mesh_hash": mesh_hash, "source_file": source_rel, "materials": mats, "faces": faces,
     })
-    return True
+    return lost
 
 
 def _pick_decimator(decimator: str | None, blender: str | None) -> str:
@@ -1629,7 +1688,9 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
     files = [paths.rel(paths.normalized)]
     uv_written = False
     if raw.has_uv and not uv_dropped:
-        uv_written = _write_uv_source(paths, raw, cl, mesh_hash, source_rel)
+        lost = _write_uv_source(paths, raw, cl, mesh_hash, source_rel)
+        uv_written = lost is not None
+        warnings += lost or []
     if uv_written:
         files.append(paths.rel(paths.uv_source))
     elif paths.uv_source.exists():

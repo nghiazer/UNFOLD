@@ -697,3 +697,62 @@ def test_map_options_before_a_name_with_spaces(tmp_path, options):
     assert mesh_prep._find_map(tmp_path, f"{options} my tex.png") == tmp_path / "my tex.png"
     assert mesh_prep._map_name(f"{options} my other tex.png ") == "my other tex.png"     # named in UV_RELEASED
     assert mesh_prep._find_map(tmp_path, f"{options} my other tex.png") is None
+
+
+# -- TEXTURE_MISSING ----------------------------------------------------
+
+def texture_missing(res) -> list[tuple]:
+    return [(w["material"], w["image"]) for w in res["warnings"] if w["code"] == "TEXTURE_MISSING"]
+
+
+def missing_images(p) -> dict:
+    data = json.loads(p.paths.uv_source.read_text(encoding="utf-8"))
+    return {m["name"]: m["missing_image"] for m in data["materials"] if "missing_image" in m}
+
+
+@pytest.mark.parametrize("target", [None, 200])
+def test_missing_obj_texture_warns_with_and_without_decimation(patch_project, no_blender, target):
+    p = patch_project("map_Kd -s 1 1 1 my maps\\\\not there.png")
+    res = p.run("mesh_prep", decimate=target)
+    assert texture_missing(res) == [("mat0", "my maps/not there.png")]
+    assert missing_images(p) == {"mat0": "my maps/not there.png"}
+    if target:
+        assert "my maps/not there.png" in released_warning(res)["message"]
+
+
+def test_no_texture_warning_when_uvs_are_gone(patch_project, cyl, no_blender):
+    """Without UVs the texture could not be printed even if the file were there."""
+    p = patch_project("map_Kd gone.png")
+    assert texture_missing(p.run("mesh_prep", decimate=200, drop_uv=True)) == []
+    V, F, _, MAT = cylinder(6, 2)
+    p = cyl(V, F, None, MAT)
+    p.input_file.write_text("mtllib model.mtl\n" + p.input_file.read_text(encoding="utf-8"), encoding="utf-8")
+    (p.paths.input / "model.mtl").write_text("newmtl mat0\nmap_Kd gone.png\n", encoding="utf-8")
+    assert texture_missing(p.run("mesh_prep")) == [] and not p.paths.uv_source.exists()
+
+
+def test_no_texture_warning_for_unused_materials_and_found_images(patch_project, no_blender):
+    p = patch_project("map_Kd tex.png")
+    with (p.paths.input / "model.mtl").open("a", encoding="utf-8") as fh:
+        fh.write("newmtl spare\nmap_Kd gone.png\n")
+    p.input_file.write_text(p.input_file.read_text(encoding="utf-8") + "usemtl spare\n", encoding="utf-8")
+    assert texture_missing(p.run("mesh_prep")) == []
+    assert missing_images(p) == {} and "missing_image" not in p.paths.uv_source.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("statement", [
+    "/Users/somebody/Desktop/skin 1.png", "C:\\Users\\somebody\\skin 1.png", "-s 1 1 1 C:\\Users\\somebody\\skin 1.png",
+    "-odd C:/Users/somebody/skin 1.png", "file:///Users/somebody/skin 1.png", "~/somebody/skin 1.png"])
+def test_absolute_paths_are_not_repeated(patch_project, no_blender, statement):
+    p = patch_project("map_Kd " + statement)
+    res = p.run("mesh_prep", decimate=200)
+    assert texture_missing(res) == [("mat0", "skin 1.png")] and "skin 1.png" in released_warning(res)["message"]
+    for text in (json.dumps(res), p.paths.uv_source.read_text(encoding="utf-8"), p.paths.mesh_report.read_text(encoding="utf-8")):
+        assert "somebody" not in text
+
+
+def test_image_outside_the_project_counts_as_missing(patch_project, tmp_path, no_blender):
+    p = patch_project(f"map_Kd {tmp_path.as_posix()}/skin.png")
+    (tmp_path / "skin.png").write_bytes(b"x")
+    assert texture_missing(p.run("mesh_prep")) == [("mat0", "skin.png")]
+    assert str(tmp_path) not in p.paths.uv_source.read_text(encoding="utf-8")
