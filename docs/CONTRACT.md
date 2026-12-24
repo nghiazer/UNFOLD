@@ -334,6 +334,7 @@ emit_error(script, project, err) -> int
 cli(script, fn) -> wrapper turning UnfoldError into the protocol above
 paper_size(name) -> (w, h)
 printable_rect(paper, margin, furniture=True) -> (x0, y0, x1, y1)
+polygon_union(polys) -> geometry                          # plain GEOS union, or one on a 1e-7 mm grid when the plain one lost area; use it for faces and flaps
 ```
 `local_edge` i joins face vertices i and (i+1)%3.
 

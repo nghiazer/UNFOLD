@@ -33,6 +33,8 @@ PAPER_SIZES: dict[str, tuple[float, float]] = {
 
 FURNITURE_MM = 12.0
 EPS_AREA_MM2 = 1e-6
+UNION_GRID_MM = 1e-7        # polygon_union: grid that keeps GEOS from dropping faces
+UNION_LOSS_MM2 = 1e-3       # ... used when the plain union is smaller by more than this (rounding is far below)
 
 STATE_VERSION = 1
 MAX_STDOUT_WARNINGS = 20
@@ -539,6 +541,24 @@ def printable_rect(paper, margin: float, furniture: bool = True) -> tuple[float,
     w, h = paper_size(paper) if isinstance(paper, str) else (float(paper[0]), float(paper[1]))
     y0 = margin + (FURNITURE_MM if furniture else 0.0)
     return (float(margin), float(y0), float(w - margin), float(h - margin))
+
+
+# --------------------------------------------------------------------------
+# Polygon union
+# --------------------------------------------------------------------------
+
+def polygon_union(polys):
+    """Union of polygons that never silently loses area.
+
+    GEOS (seen with 3.14) now and then drops faces from a plain union when edges almost coincide,
+    as they do between the faces of a piece.  On a fine grid it does not.  The plain result is
+    kept when it is complete, so that sound results stay exactly what they were.
+    """
+    import shapely
+    polys = [p if p.is_valid else shapely.make_valid(p) for p in polys]
+    plain = shapely.union_all(polys)
+    grid = shapely.union_all(polys, grid_size=UNION_GRID_MM)
+    return grid if grid.area > plain.area + UNION_LOSS_MM2 else plain
 
 
 # --------------------------------------------------------------------------

@@ -2057,7 +2057,7 @@ def _outline(geo: Geometry, joined: np.ndarray, faces: np.ndarray, P: np.ndarray
     a, b = shapely.STRtree(geoms).query(geoms, predicate="dwithin", distance=1e-8)
     first = np.arange(len(pts))
     np.minimum.at(first, a, b)
-    u = shapely.union_all(shapely.polygons(pts[first[first]].reshape(-1, 3, 2)))
+    u = common.polygon_union(shapely.polygons(pts[first[first]].reshape(-1, 3, 2)))
     if u.geom_type != "Polygon":
         u = max((g for g in u.geoms if g.geom_type == "Polygon"), key=lambda g: g.area)
     u = shapely.orient_polygons(u)

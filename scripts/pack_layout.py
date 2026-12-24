@@ -73,7 +73,6 @@ SHUFFLE_SEED = 20240601
 RECT_TIE = 0.01             # rectangles this much larger than the smallest still compete
 PARALLEL_DEG = 1.0          # an outline edge within this angle of a page axis counts as parallel to it
 FAMILY_TOL = 0.005          # same face area and same rectangle
-UNION_GRID_MM = 1e-7
 POSE_CELLS = 100            # half the raster on which the turns of two pieces are compared
 KIN_TOL = 0.1               # families with rectangles this similar line up with each other
 TIDY_CHOICES = (("first", "whole", "fresh"), ("column", "row"), ("bottom", "top", "right"), (False, True))
@@ -226,8 +225,7 @@ class Item:
 
     def geom(self):
         if self._geom is None:
-            g = shapely.union_all([p if p.is_valid else shapely.make_valid(p) for p in self.polys])
-            self._geom = g
+            self._geom = common.polygon_union(self.polys)
         return self._geom
 
 
@@ -731,9 +729,9 @@ def _tidy_items(unfold: dict, items: list[Item], pw: float, ph: float) -> None:
         it.face_pts = np.vstack(tri) if tri else it.pts
         # Without a grid GEOS 3.14 loses faces now and then where edges almost coincide.
         it._geom = shapely.union_all([p if p.is_valid else shapely.make_valid(p) for p in it.polys],
-                                     grid_size=UNION_GRID_MM)
+                                     grid_size=common.UNION_GRID_MM)
         it.area = float(it._geom.area)
-        faces = shapely.union_all([shapely.Polygon(t) for t in tri], grid_size=UNION_GRID_MM) if tri else it._geom
+        faces = shapely.union_all([shapely.Polygon(t) for t in tri], grid_size=common.UNION_GRID_MM) if tri else it._geom
         rings = [np.asarray(r, dtype=float).reshape(-1, 2) for r in isl.get("outline") or []]
         if not rings:
             rings = [r.reshape(2, 2) for r in _ring_edges(faces)]

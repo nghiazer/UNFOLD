@@ -1490,7 +1490,6 @@ def _furniture(W, H, margin, page, n_pages, name, scene_texts_only=False):
 def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furniture: list[dict] | None,
            edge_labels: bool = True, page: int | None = None) -> tuple[list[dict], list[dict]]:
     from shapely.geometry import Polygon
-    from shapely.ops import unary_union
 
     islands = {i["id"]: i for i in unfold["islands"]}
     xf = {}
@@ -1559,7 +1558,7 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
     for isl in xf:
         tris = [Polygon([at(isl, p) for p in t["points"]]) for t in islands[isl]["triangles"]]
         tris = [t for t in tris if t.area > 1e-9]
-        regions[isl] = unary_union(tris).buffer(0.002, join_style=2) if tris else Polygon()
+        regions[isl] = common.polygon_union(tris).buffer(0.002, join_style=2) if tris else Polygon()
 
     from shapely.prepared import prep
     prepared_regions = {k: prep(v) for k, v in regions.items()}
@@ -1586,7 +1585,7 @@ def _build(unfold: dict, placements: list[dict], *, W: float, H: float, furnitur
 
     def region_all(isl):
         if isl not in all_regions:
-            geom = unary_union([regions[isl]] + own_flaps.get(isl, [])).buffer(0.002, join_style=2)
+            geom = common.polygon_union([regions[isl]] + own_flaps.get(isl, [])).buffer(0.002, join_style=2)
             import shapely
             raw = geom.buffer(0)
             shapely.prepare(raw)
