@@ -13,6 +13,7 @@ import copy
 import importlib
 import json
 import math
+import re
 import shutil
 import stat
 import sys
@@ -191,22 +192,27 @@ def _companions(src: Path) -> list[Path]:
     ext = src.suffix.lower()
     if ext == ".obj":
         try:
-            lines = src.read_text(encoding="utf-8", errors="replace").splitlines()
+            text = src.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return out
         mtls: list[Path] = []
-        for line in lines:
+        # line continuations, joined as mesh_prep does
+        for line in text.replace("\\\r\n", " ").replace("\\\n", " ").splitlines():
             line = line.strip()
             if line.lower().startswith("mtllib"):
                 rest = line[6:].strip()
-                got = add(rest)
-                if got:
-                    mtls.append(got)
-                else:
-                    for tok in rest.split():
-                        got = add(tok)
-                        if got:
-                            mtls.append(got)
+                named = rest.replace("\\", "/")
+                # A name written as an absolute path stays refused, even one that points into the folder:
+                # take those out first, so that the same file named relatively is still found
+                for found in sorted(common.mtllib_files(base, rest), key=lambda f: -len(f.as_posix())):
+                    if found.is_absolute():
+                        named = re.sub(rf'(?<![^\s"]){re.escape(found.as_posix())}(?![^\s"])', "", named)
+                for found in common.mtllib_files(base, named):
+                    if not found.is_relative_to(base):
+                        continue
+                    got = add(found.relative_to(base).as_posix())
+                    if got:
+                        mtls.append(got)
         for mtl in mtls:
             try:
                 mlines = mtl.read_text(encoding="utf-8", errors="replace").splitlines()

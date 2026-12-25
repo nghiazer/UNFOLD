@@ -477,6 +477,47 @@ def write_normalized(path: Path | str, vertices, faces) -> None:
     _atomic_write_bytes(Path(path), ("\n".join(lines) + "\n").encode("utf-8"))
 
 
+def mtllib_files(folder: Path | str, text: str) -> list[Path]:
+    """The existing files an OBJ ``mtllib`` line names; ``text`` is what follows the word ``mtllib``.
+
+    The whole text is tried first, so one name with spaces needs no quotes.  Otherwise quoted names
+    and the longest runs of words that are files, left to right; unknown words are skipped.
+    This only finds files: whether one may be read or copied is for the caller to decide.
+    """
+    folder = Path(folder)
+
+    def find(name: str) -> Path | None:
+        name = name.strip().strip('"').replace("\\", "/")
+        if not name:
+            return None
+        cand = folder / name
+        try:
+            return cand if cand.is_file() else None
+        except (OSError, ValueError):      # e.g. a long line is too long to be a file name
+            return None
+
+    whole = find(text)
+    if whole is not None:
+        return [whole]
+    tokens = list(re.finditer(r'"([^"]*)"(?!\S)|\S+', text))
+    out: list[Path] = []
+    i = 0
+    while i < len(tokens):
+        end = i + 1
+        while tokens[i].group(1) is None and end < len(tokens) and tokens[end].group(1) is None:
+            end += 1
+        for j in range(end, i, -1):
+            found = find(text[tokens[i].start():tokens[j - 1].end()])
+            if found is not None:
+                if found not in out:
+                    out.append(found)
+                i = j
+                break
+        else:
+            i += 1
+    return out
+
+
 # --------------------------------------------------------------------------
 # Edge table
 # --------------------------------------------------------------------------
