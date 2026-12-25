@@ -3,7 +3,7 @@
 Usage:
     .venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y]
                                           [--decimate N] [--decimator builtin|blender]
-                                          [--blender PATH] [--drop-uv | --bake]
+                                          [--drop-uv | --bake]
 
 Pipeline (see docs/CONTRACT.md sections 1, 2, 5):
 
@@ -1505,24 +1505,29 @@ json.dump({"vertices": verts, "faces": tris, "blender_version": bpy.app.version_
 def find_blender(explicit: str | None = None) -> Path:
     """Locate the Blender executable (explicit path, $UNFOLD_BLENDER, PATH, usual install folders)."""
     tried: list[str] = []
-    if explicit:
-        p = Path(explicit).expanduser()
+
+    def named(path: str) -> Path | None:
+        p = Path(path).expanduser()
         tried.append(str(p))
         if p.is_dir():   # allow pointing to Blender.app
             for sub in ("Contents/MacOS/Blender", "blender", "blender.exe"):
                 if (p / sub).is_file():
                     p = p / sub
                     break
-        if p.is_file():
-            return p
+        return p if p.is_file() else None
+
+    if explicit:
+        hit = named(explicit)
+        if hit:
+            return hit
         raise UnfoldError(
             "BLENDER_NOT_FOUND", f"Blender not found at '{explicit}'.", {"tried": tried},
         )
     env = os.environ.get("UNFOLD_BLENDER")
     if env:
-        tried.append(env)
-        if Path(env).is_file():
-            return Path(env)
+        hit = named(env)
+        if hit:
+            return hit
     for name in ("blender", "Blender"):
         hit = shutil.which(name)
         tried.append(f"PATH:{name}")
@@ -1541,7 +1546,7 @@ def find_blender(explicit: str | None = None) -> Path:
             return Path(cand)
     raise UnfoldError(
         "BLENDER_NOT_FOUND",
-        "Blender not found for decimation. Install Blender or pass its path with --blender.",
+        "Blender not found for decimation. Install Blender or set UNFOLD_BLENDER to its path.",
         {"tried": tried},
     )
 
@@ -1906,7 +1911,7 @@ def _pick_decimator(decimator: str | None, blender: str | None) -> str:
         raise UnfoldError("BAD_DECIMATE", f"--decimator accepts only {' or '.join(DECIMATORS)}, got {decimator!r}.",
                           {"decimator": decimator})
     if blender and decimator == "builtin":
-        raise UnfoldError("BAD_DECIMATE", "--blender cannot be combined with --decimator builtin.",
+        raise UnfoldError("BAD_DECIMATE", "A Blender path cannot be combined with the built-in decimator.",
                           {"decimator": decimator, "blender": str(blender)})
     return decimator
 
@@ -2171,20 +2176,18 @@ def _cli(argv: list[str]) -> dict:
                     help="up axis of the source file: glTF defaults to Y-up, everything else to Z-up; use --up z for a glTF that is really Z-up")
     ap.add_argument("--decimate", type=int, default=None, metavar="N", help="decimate to at most N faces (keeps UVs and materials)")
     ap.add_argument("--decimator", choices=DECIMATORS, default=None,
-                    help="builtin (default, no extra software) or blender (drops UVs and materials)")
-    ap.add_argument("--blender", default=None, metavar="PATH", help="path to Blender (found automatically by default); implies --decimator blender")
+                    help="builtin (default, no extra software) or blender (drops UVs and materials; found automatically or through $UNFOLD_BLENDER)")
+    # No flag may name a program to run: .claude/settings.json pre-approves this command (contract section 5)
     ap.add_argument("--drop-uv", action="store_true",
                     help="discard UVs and materials before the built-in decimation, so that they cannot limit it")
     ap.add_argument("--bake", action="store_true",
                     help="repaint the picture on the reduced mesh, if UVs and materials stop the built-in decimation or the model has vertex or face colours")
     ns = ap.parse_args(argv)
-    if ns.blender is not None and ns.decimator == "builtin":
-        ap.error("--blender cannot be combined with --decimator builtin")
-    if ns.drop_uv and (ns.decimate is None or ns.blender is not None or ns.decimator == "blender"):
+    if ns.drop_uv and (ns.decimate is None or ns.decimator == "blender"):
         ap.error("--drop-uv works only together with --decimate and the built-in decimator")
-    if ns.bake and (ns.decimate is None or ns.blender is not None or ns.decimator == "blender" or ns.drop_uv):
+    if ns.bake and (ns.decimate is None or ns.decimator == "blender" or ns.drop_uv):
         ap.error("--bake works only together with --decimate and the built-in decimator, and not with --drop-uv")
-    return run(ns.name, weld_epsilon=ns.weld_epsilon, up=ns.up, decimate=ns.decimate, blender=ns.blender,
+    return run(ns.name, weld_epsilon=ns.weld_epsilon, up=ns.up, decimate=ns.decimate,
                decimator=ns.decimator, drop_uv=ns.drop_uv, bake=ns.bake)
 
 

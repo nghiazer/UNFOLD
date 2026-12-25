@@ -10,7 +10,7 @@ skills:
 You inspect the 3D mesh before unfolding. Hard rule: do not compute numbers yourself; every value comes from the script and `work/mesh_report.json`.
 
 Procedure:
-1. Run `.venv/bin/python scripts/mesh_prep.py <name>` (Windows: `.venv/Scripts/python.exe`), adding `--up y` (OBJ lying on its side; for a glTF lying on its side use `--up z`) or `--weld-epsilon`, `--decimate N`, `--decimator blender`, `--blender PATH`, `--drop-uv`, `--bake` if requested.
+1. Run `.venv/bin/python scripts/mesh_prep.py <name>` (Windows: `.venv/Scripts/python.exe`), adding `--up y` (OBJ lying on its side; for a glTF lying on its side use `--up z`) or `--weld-epsilon`, `--decimate N`, `--decimator blender`, `--drop-uv`, `--bake` if requested.
 2. Read the stdout JSON. If `"ok": false`, return `error.code` and `error.message`, and stop.
 3. Assess from `summary`/`mesh_report.json` (never print whole lists):
    - `watertight`, `boundary_edges`, `boundary_loops`: holes; list at most 10 `E…` IDs.

@@ -45,7 +45,7 @@ Creates `projects/<name>/`, copies the 3D file (plus every `.mtl` it names and t
 - `PROJECT_EXISTS`: the name is taken. Pick another name or continue the existing project; nothing is deleted.
 - `UNSUPPORTED_FORMAT`: only `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off` are accepted.
 
-### `/prep <name> [--up z|y] [--weld-epsilon E] [--decimate N] [--decimator builtin|blender] [--blender PATH] [--drop-uv | --bake]`
+### `/prep <name> [--up z|y] [--weld-epsilon E] [--decimate N] [--decimator builtin|blender] [--drop-uv | --bake]`
 
 The `mesh-inspector` agent runs `mesh_prep.py`: reads the file, welds duplicate vertices, drops degenerate and duplicate faces, splits T-junctions, makes normals consistently point outward, and rotates to Z-up. It produces `work/normalized.obj`, `work/mesh_report.json`, `work/preview_3d.png` (4 views), and `work/uv_source.json` if the source file has UVs.
 
@@ -65,7 +65,7 @@ Flags:
 - `--decimate N`: reduce to at most N faces. The built-in decimator (default) needs no extra software and keeps UVs and materials. It does not change the topology or move open borders, material boundaries or UV seams out of line, so it may stop above N (`DECIMATE_LIMITED`).
 - `--bake`: with `--decimate`, reach N even where many small UV charts block it, and keep the painted detail of vertex colours: the old look is repainted onto the reduced mesh as one image (`work/baked.png`, warning `TEXTURE_BAKED`). It can take a minute or more with large textures. Afterwards `--seams uv` and `--seams material` are not available; `auto` and `parts` are.
 - `--drop-uv`: with `--decimate`, throw away UVs and materials first so that they cannot limit the reduction. The texture can then no longer be printed.
-- `--decimator blender` (or just `--blender PATH`): use Blender instead, if you have it. It drops UVs and materials.
+- `--decimator blender`: use Blender instead, if you have it. It drops UVs and materials. Blender is found automatically; if yours is in an unusual place, set the environment variable `UNFOLD_BLENDER` to its path before you start Claude Code.
 - `--weld-epsilon`: vertex weld threshold, relative to the bounding box diagonal (default `1e-5`).
 
 `/prep` only runs when you call it. If you rerun it with different flags after editing, the mesh changes and `/unfold` reports `MESH_CHANGED` (see section 4).
@@ -207,7 +207,7 @@ An error (`"ok": false`) stops the command and changes nothing. A warning lets y
 | `MESH_CHANGED` | unfold, export | `/unfold <name> --reset` (edits are lost) |
 | `FACE_TOO_LARGE` | unfold | Reduce `--height`, or fix the axis in `/prep` |
 | `FLAT_MODEL` | unfold | The model has no height along Z; try `/prep <name> --up y` |
-| `BLENDER_NOT_FOUND`, `BLENDER_FAILED` | prep with the Blender decimator | Leave out `--decimator blender`/`--blender` to use the built-in one |
+| `BLENDER_NOT_FOUND`, `BLENDER_FAILED` | prep with the Blender decimator | Leave out `--decimator blender` to use the built-in one, or set `UNFOLD_BLENDER` to the path of Blender |
 | `BAD_DECIMATE` | prep | Check the number and the decimation flags |
 | `NO_UV` | unfold `--seams uv\|material\|parts`, edit-artwork, export | The model has no usable UVs (for artwork: nor any colours; after `--bake` there are no UV seams to cut along): rerun `/prep`, or use `--seams auto` / turn artwork off. With `--seams parts` it only means stale or invalid UV data: rerun `/prep` |
 | `BAD_SETTING` | edit-artwork | Use a value within the range in the message |

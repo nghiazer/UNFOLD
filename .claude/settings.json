@@ -12,11 +12,9 @@
       "Bash(.venv/bin/python scripts/export_print.py)",
       "Bash(.venv/bin/python scripts/export_print.py *)",
       "Bash(.venv/bin/python scripts/sample_meshes.py)",
-      "Bash(.venv/bin/python scripts/sample_meshes.py *)",
       "Bash(.venv/bin/python scripts/project.py)",
       "Bash(.venv/bin/python scripts/project.py *)",
-      "Bash(.venv/bin/python -m pytest)",
-      "Bash(.venv/bin/python -m pytest *)",
+      "Bash(.venv/bin/python -m pytest tests -q)",
       "Bash(.venv/Scripts/python.exe scripts/mesh_prep.py)",
       "Bash(.venv/Scripts/python.exe scripts/mesh_prep.py *)",
       "Bash(.venv/Scripts/python.exe scripts/unfold.py)",
@@ -28,11 +26,9 @@
       "Bash(.venv/Scripts/python.exe scripts/export_print.py)",
       "Bash(.venv/Scripts/python.exe scripts/export_print.py *)",
       "Bash(.venv/Scripts/python.exe scripts/sample_meshes.py)",
-      "Bash(.venv/Scripts/python.exe scripts/sample_meshes.py *)",
       "Bash(.venv/Scripts/python.exe scripts/project.py)",
       "Bash(.venv/Scripts/python.exe scripts/project.py *)",
-      "Bash(.venv/Scripts/python.exe -m pytest)",
-      "Bash(.venv/Scripts/python.exe -m pytest *)"
+      "Bash(.venv/Scripts/python.exe -m pytest tests -q)"
     ],
     "deny": [
       "Edit(/projects/*/input/**)"
