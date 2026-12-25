@@ -45,7 +45,7 @@ Creates `projects/<name>/`, copies the 3D file (plus every `.mtl` it names and t
 - `PROJECT_EXISTS`: the name is taken. Pick another name or continue the existing project; nothing is deleted.
 - `UNSUPPORTED_FORMAT`: only `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off` are accepted.
 
-### `/prep <name> [--up z|y] [--weld-epsilon E] [--decimate N] [--decimator builtin|blender] [--blender PATH] [--drop-uv]`
+### `/prep <name> [--up z|y] [--weld-epsilon E] [--decimate N] [--decimator builtin|blender] [--blender PATH] [--drop-uv | --bake]`
 
 The `mesh-inspector` agent runs `mesh_prep.py`: reads the file, welds duplicate vertices, drops degenerate and duplicate faces, splits T-junctions, makes normals consistently point outward, and rotates to Z-up. It produces `work/normalized.obj`, `work/mesh_report.json`, `work/preview_3d.png` (4 views), and `work/uv_source.json` if the source file has UVs.
 
@@ -63,6 +63,7 @@ Flags:
 
 - `--up y`: the OBJ/STL file uses Y as up. `--up z` with glTF: skip the default Y→Z rotation. The `UP_AXIS_SUSPECT` warning says the model seems to be lying down and prints the exact command to type; the script never rotates by itself.
 - `--decimate N`: reduce to at most N faces. The built-in decimator (default) needs no extra software and keeps UVs and materials. It does not change the topology or move open borders, material boundaries or UV seams out of line, so it may stop above N (`DECIMATE_LIMITED`).
+- `--bake`: with `--decimate`, reach N even where many small UV charts block it, and keep the painted detail of vertex colours: the old look is repainted onto the reduced mesh as one image (`work/baked.png`, warning `TEXTURE_BAKED`). It can take a minute or more with large textures. Afterwards `--seams uv` and `--seams material` are not available; `auto` and `parts` are.
 - `--drop-uv`: with `--decimate`, throw away UVs and materials first so that they cannot limit the reduction. The texture can then no longer be printed.
 - `--decimator blender` (or just `--blender PATH`): use Blender instead, if you have it. It drops UVs and materials.
 - `--weld-epsilon`: vertex weld threshold, relative to the bounding box diagonal (default `1e-5`).
@@ -208,11 +209,12 @@ An error (`"ok": false`) stops the command and changes nothing. A warning lets y
 | `FLAT_MODEL` | unfold | The model has no height along Z; try `/prep <name> --up y` |
 | `BLENDER_NOT_FOUND`, `BLENDER_FAILED` | prep with the Blender decimator | Leave out `--decimator blender`/`--blender` to use the built-in one |
 | `BAD_DECIMATE` | prep | Check the number and the decimation flags |
-| `NO_UV` | unfold `--seams uv\|material\|parts`, edit-artwork, export | The model has no usable UVs (for artwork: nor any colours): rerun `/prep`, or use `--seams auto` / turn artwork off. With `--seams parts` it only means stale or invalid UV data: rerun `/prep` |
+| `NO_UV` | unfold `--seams uv\|material\|parts`, edit-artwork, export | The model has no usable UVs (for artwork: nor any colours; after `--bake` there are no UV seams to cut along): rerun `/prep`, or use `--seams auto` / turn artwork off. With `--seams parts` it only means stale or invalid UV data: rerun `/prep` |
 | `BAD_SETTING` | edit-artwork | Use a value within the range in the message |
-| `DECIMATE_LIMITED` (warning) | prep | Stopped above the target; the message says when `--drop-uv` would go further |
+| `DECIMATE_LIMITED` (warning) | prep | Stopped above the target; the message says when `--bake` (keeps the picture) or `--drop-uv` (loses it) would go further |
 | `DECIMATE_INTERSECTS` (warning) | prep | After the reduction more faces cut through each other than before; look at `work/preview_3d.png` and try a higher `--decimate` target |
-| `COLORS_COARSE` (warning) | prep | The reduced mesh keeps vertex colours only at its corners, so detail in between is lost; use a higher `--decimate` target |
+| `COLORS_COARSE` (warning) | prep | The reduced mesh keeps vertex colours only at its corners, so detail in between is lost; add `--bake` to keep it |
+| `TEXTURE_BAKED` (warning) | prep | The picture was repainted onto the reduced mesh; unfold with `--seams auto` or `parts` |
 | `UV_RELEASED` (warning) | prep | UVs of untextured materials were given up; they keep their flat colour |
 | `UV_DROPPED` (warning) | prep | UVs and materials are gone (Blender or `--drop-uv`) |
 | `UV_SET_MISSING` (warning) | prep | The glTF file lacks the UVs its texture needs; those faces print blank. Export the model again with its UVs |

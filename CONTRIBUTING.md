@@ -58,7 +58,7 @@ Never let the code and the contract drift apart silently.
 | `tests/test_artwork.py` | Texture printing |
 | `tests/test_gltf_materials.py` | UV sets, texture transforms, wrap modes, vertex colours and alpha modes read from glTF/GLB |
 | `tests/test_paint.py` | Colours for faces that UVs do not describe (`paint.json`) |
-| `tests/test_bake.py` | Closest points on a surface |
+| `tests/test_bake.py` | Closest points on a surface, and baking the old look onto a reduced mesh |
 | `tests/test_qa_suggestions.py` | QA suggestions that can work, and pieces that are too thin |
 | `tests/test_seams_uv.py` | Cutting along UV seams and material boundaries |
 | `tests/test_render_cache.py` | Cached page previews match a full redraw |

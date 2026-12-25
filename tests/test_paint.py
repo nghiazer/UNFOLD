@@ -1,7 +1,7 @@
-"""What mesh_prep hands on for printing besides UVs (contract sections 5, 5a, 5b).
+"""What mesh_prep hands on for printing besides UVs (contract sections 5, 5a, 5b, 5c).
 
 paint.json (flat colours without UVs, vertex and face colours), wrap modes of OBJ files, colours after a
-reduction.
+reduction and ``--bake``.
 Expected values are worked out by hand. glTF: see test_gltf_materials.py.
 """
 from __future__ import annotations
@@ -225,9 +225,10 @@ def test_flat_colour_without_uvs_and_stale_files(project):
     assert p.paint["materials"][0] == {"name": "red", "image": None, "base_color": [0.8, 0.1, 0.0, 0.5]}
     before = p.paths.paint.read_bytes()
     assert p.run().paths.paint.read_bytes() == before        # deterministic
+    p.paths.baked.write_bytes(b"old")
     (p.root / "input" / "m.mtl").write_text("newmtl red\n", encoding="utf-8")
-    assert p.run().paint is None
-    assert not any("paint" in f for f in p.res["files"])
+    assert p.run().paint is None and not p.paths.baked.exists()
+    assert not any("paint" in f or "baked" in f for f in p.res["files"])
 
 
 @pytest.mark.parametrize("options, wrap", [("", None), ("-clamp off ", None), ("-clamp on ", ["clamp", "clamp"]),
@@ -287,3 +288,145 @@ def test_drop_uv_drops_colors_too(project):
     text = verts(V.tolist(), V.tolist()) + "".join("f %d %d %d\n" % tuple(t + 1) for t in F)
     p = project("m.obj", text).run(decimate=40, drop_uv=True)
     assert p.paint is None and "vertex colours" in p.warnings["UV_DROPPED"]["message"]
+
+
+# --------------------------------------------------------------------------
+# Topic: bake
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def patched(project):
+    """The cylinder whose lower half has a UV chart per face, so its UVs block a reduction."""
+    def make(mtl="newmtl mat0\nmap_Kd t.png\nnewmtl mat1\nmap_Kd u.png\n"):
+        return project("m.obj", "mtllib m.mtl\n" + obj_text(*patchwork()),
+                       {"m.mtl": mtl, "t.png": png((200, 40, 40)), "u.png": png((40, 40, 200))})
+    return make
+
+
+def test_bake(patched):
+    from PIL import Image
+    p = patched().run(decimate=100, bake=True)
+    d = p.res["summary"]["decimation"]
+    assert len(p.F) == d["faces_after"] <= 100 and d["baked"] is True and d["released_uv_faces"] == 0
+    assert not set(p.warnings) & {"DECIMATE_LIMITED", "UV_DROPPED", "UV_RELEASED"}
+    w = p.warnings["TEXTURE_BAKED"]
+    image = Image.open(p.paths.baked)
+    assert w["faces"] == len(p.F) and w["size"] == list(image.size)
+    assert p.uv is None and p.paint["baked"] is True and [f["face"] for f in p.paint["faces"]] == list(range(len(p.F)))
+    assert p.paint["materials"] == [{"name": "baked", "image": "work/baked.png", "base_color": None}]
+    assert {"work/paint.json", "work/baked.png"} <= set(p.res["files"])
+    # the lower half is red, the upper half blue: look up the middle of faces that lie well inside one half
+    pixels, seen = np.asarray(image.convert("RGB")), set()
+    for f in p.paint["faces"]:
+        z, (u, v) = p.V[p.F[f["face"]]][:, 2], np.mean(f["uv"], axis=0)
+        if z.max() <= 0.9 or z.min() >= 1.1:
+            seen.add(z.max() <= 0.9)
+            got = pixels[int((1 - v) * image.height), int(u * image.width)]
+            assert np.abs(got.astype(int) - ((200, 40, 40) if z.max() <= 0.9 else (40, 40, 200))).max() <= 2
+    assert seen == {True, False}
+    files = [q.read_bytes() for q in (p.paths.normalized, p.paths.paint, p.paths.baked)]
+    p.run(decimate=100, bake=True)
+    assert files == [q.read_bytes() for q in (p.paths.normalized, p.paths.paint, p.paths.baked)]
+    p.run()                                                  # back to the source: nothing of the bake is left
+    assert not p.paths.baked.exists() and p.paint is None and len(p.uv["faces"]) == len(p.F)
+
+
+def test_bake_only_when_needed(patched):
+    p = patched().run(decimate=450, bake=True)
+    assert p.res["summary"]["decimation"]["baked"] is False and not p.paths.baked.exists()
+    assert p.uv is not None and "TEXTURE_BAKED" not in p.warnings and len(p.F) <= 450
+
+
+def test_bake_is_suggested_first(patched):
+    p = patched().run(decimate=100, up="z")
+    text = p.warnings["DECIMATE_LIMITED"]["message"]
+    bake, drop = (f"/prep {p.name} --decimate 100 {flag} --up z." for flag in ("--bake", "--drop-uv"))
+    assert 0 < text.index(bake) < text.index(drop)
+
+
+def badge(uv=False) -> str:
+    """A fine sheet, red with a blue square in the middle, that needs only a few faces."""
+    V, F = grid(16, 16)
+    mid = V[F].mean(axis=1)[:, :2]
+    inside = (np.abs(mid - 0.5) < 0.25).all(axis=1)
+    text = "".join(verts([V[i].tolist() for i in t], [BLUE if inside[k] else RED] * 3) for k, t in enumerate(F))
+    if uv:
+        text += "".join(f"vt {V[i][0]} {V[i][1]}\n" for t in F for i in t)
+    return text + "".join("f " + " ".join(f"{3 * k + i}/{3 * k + i}" if uv else str(3 * k + i) for i in (1, 2, 3)) + "\n"
+                          for k in range(len(F)))
+
+
+@pytest.mark.parametrize("uv", [False, True])
+def test_bake_keeps_vertex_colors(project, uv):
+    """The target is reached either way, but only the bake still shows the square."""
+    from PIL import Image
+    p = project("m.obj", badge(uv)).run(decimate=8, up="z")
+    assert f"/prep {p.name} --decimate 8 --bake --up z." in p.warnings["COLORS_COARSE"]["message"]
+    plain = p.paths.normalized.read_bytes()
+    assert p.res["summary"]["decimation"]["baked"] is False and len(p.F) <= 8
+    p.run(decimate=8, up="z", bake=True)
+    assert p.paths.normalized.read_bytes() == plain          # the normally reduced mesh
+    d = p.res["summary"]["decimation"]
+    assert d["baked"] is True and d["released_uv_faces"] == 0 and p.uv is None and p.paint["baked"] is True
+    assert "TEXTURE_BAKED" in p.warnings and not set(p.warnings) & {"COLORS_COARSE", "UV_RELEASED", "UV_DROPPED", "DECIMATE_LIMITED"}
+    image = Image.open(p.paths.baked).convert("RGB")
+    seen = set()
+    for f in p.paint["faces"]:
+        for bary in np.random.default_rng(f["face"]).dirichlet([1, 1, 1], 60):
+            x, y, _ = bary @ p.V[p.F[f["face"]]]
+            u, v = bary @ np.array(f["uv"])
+            off = max(abs(x - 0.5), abs(y - 0.5))
+            if abs(off - 0.25) > 0.03:
+                want = BLUE if off < 0.25 else RED
+                seen.add(want)
+                got = image.getpixel((int(u * image.width), int((1 - v) * image.height)))
+                assert np.abs(np.array(got) - 255 * np.array(want)).max() <= 3, (x, y)
+    assert seen == {RED, BLUE}
+
+
+@pytest.mark.parametrize("source, named", [("uv", True), ("material", True), ("parts", False), ("auto", False)])
+def test_bake_names_the_way_to_unfold(project, source, named):
+    p = project("m.obj", badge())
+    state = json.loads(p.paths.state.read_text(encoding="utf-8"))
+    state["settings"]["seam_source"] = source
+    p.paths.state.write_text(json.dumps(state), encoding="utf-8")
+    text = p.run(decimate=8, bake=True).warnings["TEXTURE_BAKED"]["message"]
+    assert (f"/unfold {p.name} --seams auto" in text) == named
+
+
+@pytest.mark.parametrize("bake", [False, True])
+def test_nothing_to_bake(project, bake):
+    """UVs, but neither image nor colour: --bake is a normal reduction and is not suggested."""
+    V, F, UV, _ = patchwork()
+    p = project("m.obj", "mtllib m.mtl\nusemtl a\n" + obj_text(V, F, UV), {"m.mtl": "newmtl a\n"})
+    # stop the reduction early whatever the UVs of a flat material allow
+    from unittest import mock
+
+    import decimate
+    real = decimate.decimate
+
+    def limited(V, F, UV, MAT, target, *a, **kw):
+        if UV is None:
+            return real(V, F, UV, MAT, target, *a, **kw)
+        out = real(V, F, UV, MAT, 300, *a, **kw)
+        out[4]["limited"] = True
+        return out
+    with mock.patch.object(decimate, "decimate", limited):
+        p.run(decimate=100, bake=bake)
+    text = p.warnings["DECIMATE_LIMITED"]["message"]
+    assert "--drop-uv" in text and "--bake" not in text and p.res["summary"]["decimation"]["baked"] is False
+
+
+def test_bake_bad_usage(patched, capsys):
+    for extra in ([], ["--decimate", "100", "--decimator", "blender"], ["--decimate", "100", "--drop-uv"]):
+        with pytest.raises(SystemExit) as err:
+            mesh_prep.main(["x", "--bake", *extra])
+        assert err.value.code == 2
+    assert capsys.readouterr().out == ""
+    p = patched()
+    state = p.paths.state.read_bytes()
+    for kw in ({}, {"decimate": 100, "decimator": "blender"}, {"decimate": 100, "blender": "/x"}, {"decimate": 100, "drop_uv": True}):
+        with pytest.raises(common.UnfoldError) as err:
+            p.run(bake=True, **kw)
+        assert err.value.code == "BAD_DECIMATE"
+    assert p.paths.state.read_bytes() == state and not p.paths.normalized.exists()

@@ -1168,7 +1168,7 @@ NO_UV_ACTION = {"uv": "cut along UV seams", "material": "cut along materials", "
 
 def _no_uv(mode: str, reason: str) -> UnfoldError:
     why = {
-        "missing": "work/uv_source.json is missing (the source file has no UV, or the UV was dropped by --decimate)",
+        "missing": "work/uv_source.json is missing (the source file has no UV, or the UV was dropped or baked by --decimate)",
         "stale": "work/uv_source.json does not match the current normalized.obj (re-run /prep)",
         "invalid": "work/uv_source.json is corrupted or malformed (re-run /prep)",
     }[reason]

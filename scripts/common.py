@@ -111,6 +111,7 @@ class ProjectPaths:
     normalized: Path
     uv_source: Path
     paint: Path
+    baked: Path
     mesh_report: Path
     preview_3d: Path
     unfold: Path
@@ -152,6 +153,7 @@ def _build_paths(name: str, root: Path) -> ProjectPaths:
         normalized=work / "normalized.obj",
         uv_source=work / "uv_source.json",
         paint=work / "paint.json",
+        baked=work / "baked.png",
         mesh_report=work / "mesh_report.json",
         preview_3d=work / "preview_3d.png",
         unfold=work / "unfold.json",
