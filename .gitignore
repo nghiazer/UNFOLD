@@ -8,3 +8,6 @@ __pycache__/
 projects/*/work/
 # The demo project is kept in full as a worked example
 !projects/demo_l_shape/work/
+# Extracted from games: local use only, never commit
+projects/bunny/
+projects/din097/
