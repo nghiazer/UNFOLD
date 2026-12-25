@@ -8,7 +8,7 @@ This guide takes you from downloading the repo to your first PDF pattern.
 |---|---|---|
 | Python 3.10 or later | yes | The protective hook only needs the system `python3` (3.9 also works) |
 | [Claude Code](https://claude.com/claude-code) | yes, if you want to drive it with slash commands | The CLI, desktop app or VS Code/JetBrains extension all work |
-| Blender | no | Optional alternative for face reduction (`--decimator blender`); the built-in one needs nothing extra |
+| Blender | no | Optional alternative for face reduction (`--decimator blender`); the built-in one needs nothing extra. Set `UNFOLD_BLENDER` to its path if it is not found automatically |
 | A printer and 160-250 gsm paper | to build the model | See "Printing and assembly" below |
 
 Python libraries (`requirements.txt`): trimesh, numpy, scipy, shapely, networkx, reportlab, matplotlib, pillow, pytest, pypdf.
@@ -53,7 +53,7 @@ claude
 When opened in the repo folder, Claude Code automatically reads:
 
 - `CLAUDE.md`: role, hard rules, workflow;
-- `.claude/settings.json`: allows the scripts in `scripts/` to run without prompting, forbids editing `projects/*/input/`, enables the `guard_input.py` hook;
+- `.claude/settings.json`: allows the pattern scripts and the full test run to run without prompting, forbids editing `projects/*/input/`, enables the `guard_input.py` hook;
 - `.claude/commands/`, `.claude/agents/`, `.claude/skills/`: UNFOLD's slash commands, agents and skills.
 
 Type `/` to see the commands `/new-model`, `/prep`, `/unfold`, `/pack`, `/qa`, `/export-pattern`, `/model-status`, `/edit-seam`, `/edit-flap`, `/edit-layout`, `/edit-artwork`.

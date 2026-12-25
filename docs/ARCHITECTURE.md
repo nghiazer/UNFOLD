@@ -175,7 +175,7 @@ Background knowledge loaded when needed: `mesh-prep`, `unfold-engine` and `pack-
 2. Claude Code permissions: `settings.json` has `deny: Edit(/projects/*/input/**)`.
 3. A `PreToolUse` hook (`hooks/guard_input.py`): blocks Bash/Edit/Write aimed at `input/` (delete, move, overwrite, `chmod`…). This is a guard against accidents, not a sandbox: it splits simple shell commands and can be bypassed by a deliberate command. The hook uses only the standard library and runs with the system `python3` before `.venv` exists.
 
-`settings.json` also pre-allows the `.venv/bin/python scripts/<script>.py …` commands and `pytest` (in Windows form too), so the workflow does not keep asking for permission.
+`settings.json` also pre-allows the `.venv/bin/python scripts/<script>.py …` commands that the slash commands use (in Windows form too), so the workflow does not keep asking for permission. Those scripts take no flag that names a program to run or an output path. Two more commands are allowed only exactly as written: `scripts/sample_meshes.py` (its `--out` writes anywhere) and `-m pytest tests -q` (pytest runs any file it is given or finds, so it is kept to `tests/`).
 
 ## 6. Design principles
 

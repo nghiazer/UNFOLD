@@ -530,7 +530,11 @@ def settings():
     return json.loads(SETTINGS.read_text(encoding="utf-8"))
 
 
-SCRIPTS = ["mesh_prep", "unfold", "pack_layout", "render_preview", "export_print", "sample_meshes", "project"]
+# Allowed with any arguments: no flag of these names a program to run or an output path.
+# Read a script's flags before adding it here.
+WILDCARD_SCRIPTS = ["mesh_prep", "unfold", "pack_layout", "render_preview", "export_print", "project"]
+# Allowed only exactly as written: sample_meshes --out writes anywhere, pytest runs any file it is given
+EXACT_COMMANDS = ["scripts/sample_meshes.py", "-m pytest tests -q"]
 PYTHONS = [".venv/bin/python", ".venv/Scripts/python.exe"]
 
 
@@ -539,25 +543,26 @@ def test_settings_deny_rule(settings):
 
 
 @pytest.mark.parametrize("py", PYTHONS)
-@pytest.mark.parametrize("script", SCRIPTS)
-def test_settings_allow_scripts(settings, py, script):
-    allow = settings["permissions"]["allow"]
-    assert "Bash(%s scripts/%s.py *)" % (py, script) in allow
-    assert "Bash(%s scripts/%s.py)" % (py, script) in allow
+def test_settings_allow_rules(settings, py):
+    """Exactly the reviewed commands, the same for macOS/Linux and Windows."""
+    expected = {"Bash(%s %s)" % (py, cmd) for cmd in EXACT_COMMANDS}
+    for script in WILDCARD_SCRIPTS:
+        expected |= {"Bash(%s scripts/%s.py)" % (py, script), "Bash(%s scripts/%s.py *)" % (py, script)}
+    assert {r for r in settings["permissions"]["allow"] if r.startswith("Bash(%s " % py)} == expected
 
 
-@pytest.mark.parametrize("py", PYTHONS)
-def test_settings_allow_pytest(settings, py):
-    allow = settings["permissions"]["allow"]
-    assert "Bash(%s -m pytest *)" % py in allow
-    assert "Bash(%s -m pytest)" % py in allow
-
-
-def test_settings_allow_not_too_wide(settings):
+def test_settings_allow_nothing_else(settings):
     for rule in settings["permissions"]["allow"]:
-        assert "scripts/*" not in rule
-        assert "common.py" not in rule
-        assert rule not in ("Bash", "Bash(*)")
+        assert rule.startswith(tuple("Bash(%s " % py for py in PYTHONS)), rule
+
+
+def test_commands_use_only_allowed_scripts():
+    """allowed-tools of a slash command pre-approves too, and must not be wider than settings.json."""
+    tools = set()
+    for md in sorted((REPO / ".claude" / "commands").glob("*.md")):
+        line = next(ln for ln in md.read_text(encoding="utf-8").splitlines() if ln.startswith("allowed-tools:"))
+        tools |= {t.strip() for t in line.split(":", 1)[1].split(",") if t.strip().startswith("Bash")}
+    assert tools and tools <= {"Bash(%s scripts/%s.py:*)" % (py, s) for py in PYTHONS for s in WILDCARD_SCRIPTS}
 
 
 def test_settings_hook_registered(settings):

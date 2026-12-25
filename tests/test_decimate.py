@@ -578,12 +578,37 @@ def test_decimator_choice(cyl, monkeypatch, tmp_path):
 
 
 def test_cli_bad_usage(capsys):
-    for argv in (["x", "--decimate", "100", "--decimator", "builtin", "--blender", "/x"],
-                 ["x", "--decimate", "100", "--decimator", "magic"]):
+    with pytest.raises(SystemExit) as err:
+        mesh_prep.main(["x", "--decimate", "100", "--decimator", "magic"])
+    assert err.value.code == 2
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("flag", ["--blender", "--blende", "--bl"])
+@pytest.mark.parametrize("joined", [False, True])
+def test_cli_cannot_name_a_program(cyl, capsys, monkeypatch, tmp_path, flag, joined):
+    """The command is pre-approved in .claude/settings.json, so no flag may choose what it runs."""
+    def fail(*args, **kwargs):
+        raise AssertionError("a program was started")
+    monkeypatch.setattr(mesh_prep.subprocess, "run", fail)
+    p = cyl()
+    exe = tmp_path / "program"
+    exe.write_text("")
+    path = [f"{flag}={exe}"] if joined else [flag, str(exe)]
+    for extra in ([], ["--decimator", "blender"]):
         with pytest.raises(SystemExit) as err:
-            mesh_prep.main(argv)
+            mesh_prep.main([p.name, "--decimate", "100", *extra, *path])
         assert err.value.code == 2
     assert capsys.readouterr().out == ""
+
+
+def test_find_blender_from_env(monkeypatch, tmp_path):
+    exe = tmp_path / "Blender.app" / "Contents" / "MacOS" / "Blender"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    for value in (exe, tmp_path / "Blender.app"):
+        monkeypatch.setenv("UNFOLD_BLENDER", str(value))
+        assert mesh_prep.find_blender() == exe
 
 
 def test_cli_end_to_end_with_uv_seams(cyl, cli, monkeypatch):
@@ -729,7 +754,7 @@ def test_drop_uv_without_need(cyl, no_blender):
 
 
 def test_drop_uv_bad_usage(cyl, capsys):
-    for extra in ([], ["--decimate", "100", "--decimator", "blender"], ["--decimate", "100", "--blender", "/x"]):
+    for extra in ([], ["--decimate", "100", "--decimator", "blender"]):
         with pytest.raises(SystemExit) as err:
             mesh_prep.main(["x", "--drop-uv", *extra])
         assert err.value.code == 2
