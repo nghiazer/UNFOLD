@@ -12,9 +12,12 @@ import numpy as np
 import pytest
 
 import common
+import decimate as decimate_module
+import intersect
 import mesh_prep
 from conftest import finned_cube, open_box, sha
 from decimate import UV_SEAM_TOL, decimate
+from intersect import intersecting_pairs
 
 
 # -- meshes -------------------------------------------------------------
@@ -322,6 +325,163 @@ def test_deterministic():
     assert all(x.tobytes() == y.tobytes() for x, y in zip(a[:4], b[:4])) and a[4] == b[4]
 
 
+# -- guard against new self-intersections --------------------------------
+
+def thin_shell(gap=0.03):
+    """A hollow ball whose wall is ``gap`` thick: once the faces are large, they cut through it."""
+    V, F = ico(3)
+    return np.vstack([V, V * (1 - gap)]), np.vstack([F, F[:, ::-1] + len(V)])
+
+
+def double_patchwork():
+    """A patchwork cylinder with a slightly smaller one inside, facing inwards."""
+    V, F, UV, MAT = patchwork()
+    W = (V - [0, 0, 1]) * [0.97, 0.97, 0.97] + [0, 0, 1]
+    return (np.vstack([V, W]), np.vstack([F, F[:, ::-1] + len(V)]), np.vstack([UV, UV[:, ::-1]]),
+            np.concatenate([MAT, MAT]))
+
+
+def one_pass(V, F, UV, MAT, target, guarded=False):
+    MAT = np.full(len(F), -1) if MAT is None else MAT
+    return decimate_module._decimate(V, F, UV, MAT, target, 4e-5, guarded=guarded)
+
+
+def same_arrays(a, b):
+    return all(x is y is None or x.tobytes() == y.tobytes() for x, y in zip(a[:4], b[:4]))
+
+
+def cuts(r):
+    return len(intersecting_pairs(r[0], r[1]))
+
+
+@pytest.mark.parametrize("gap, target", [(0.03, 210), (0.01, 1200)])
+def test_guard_keeps_walls_apart(gap, target):
+    V, F = thin_shell(gap)
+    assert len(intersecting_pairs(V, F)) == 0
+    plain = one_pass(V, F, None, None, target)
+    assert cuts(plain) > 50                                   # what happens without the guard
+    r = decimate(V, F, None, None, target)
+    assert cuts(r) == 0 and target - 2 <= len(r[1]) <= target
+    assert_valid(r[0], r[1])
+    assert closed(r[1]) and euler(r[1]) == 4 and bodies(r[1]) == 2
+    info = r[4]
+    assert info["guarded"] is True and not info["limited"] and info["faces_after"] == len(r[1])
+    assert (info["intersections_before"], info["intersections_after"]) == (0, 0)
+    again = decimate(V, F, None, None, target)
+    assert same_arrays(r, again) and info == again[4]
+
+
+def test_guard_only_when_needed(monkeypatch):
+    def fail(*_a):
+        raise AssertionError("no guard without new intersections")
+    monkeypatch.setattr(decimate_module, "_Guard", fail)
+    V, F = thin_shell()
+    a, b = ico(2), ico(2)                                     # two balls that cut each other already
+    crossing = np.vstack([a[0], b[0] + [1.0, 0.2, 0.1]]), np.vstack([a[1], b[1] + len(a[0])])
+    for V, F, UV, MAT, target in ((V, F, None, None, 1000), (*cylinder(), 150), (*crossing, None, None, 200)):
+        r = decimate(V, F, UV, MAT, target)
+        assert same_arrays(r, one_pass(V, F, UV, MAT, target)) and r[4]["guarded"] is None
+    assert 0 < r[4]["intersections_after"] <= r[4]["intersections_before"]
+
+
+def test_guard_can_be_left_out(monkeypatch):
+    def fail(*_a):
+        raise AssertionError("no count without the guard")
+    V, F = thin_shell()
+    monkeypatch.setattr(decimate_module, "_Guard", fail)
+    monkeypatch.setattr(intersect, "intersecting_pairs", fail)
+    r = decimate(V, F, None, None, 210, guard=False)
+    assert same_arrays(r, one_pass(V, F, None, None, 210)) and len(r[1]) <= 210
+    assert [r[4][k] for k in ("guarded", "intersections_before", "intersections_after")] == [None] * 3
+
+
+def test_guard_tolerates_what_was_there():
+    """A ball stuck through the wall of the shell: its cuts stay, no others come."""
+    V, F = thin_shell()
+    B, G = ico(2)
+    V, F = np.vstack([V, B * 0.3 + [0.9, 0.2, 0.1]]), np.vstack([F, G + len(V)])
+    before = len(intersecting_pairs(V, F))
+    r = decimate(V, F, None, None, 260)
+    assert before > 0 and cuts(one_pass(V, F, None, None, 260)) > before
+    assert r[4]["guarded"] is True and len(r[1]) <= 260 and 0 < cuts(r) <= before
+    assert bodies(r[1]) == 3
+
+
+@pytest.mark.parametrize("extra", [0, 1, "tubes"])
+def test_guard_answers_match_a_full_test(monkeypatch, extra):
+    """Every answer during a whole reduction, against all faces instead of the ones found nearby."""
+    V, F = grid(6, 6, height=lambda x, y: 0.15 * np.sin(7 * x) * np.cos(5 * y))
+    V, F = np.vstack([V, V + [0, 0, 0.02]]), np.vstack([F, F + len(V)])
+    target = 30
+    if extra == "tubes":                                      # long slivers, and fans that count as large
+        monkeypatch.setattr(intersect, "_STAR", 8)
+        V, F, *_ = cylinder(24, 1)
+        V = V * [0.05, 0.05, 1.5] @ np.linalg.qr(np.random.default_rng(0).normal(size=(3, 3)))[0]
+        V, F, target = np.vstack([V, V * 0.98]), np.vstack([F, F[:, ::-1] + len(V)]), 40
+    elif extra:                                               # something that cuts both sheets
+        V, F = np.vstack([V, [(.2, .3, -1), (.8, .4, 1), (.3, .8, 1)]]), np.vstack([F, [np.arange(3) + len(V)]])
+    seen = []
+
+    class Checked(decimate_module._Guard):
+        def allows(self, keep, drop, p):
+            answer = super().allows(keep, drop, p)
+            m = self.m
+            assert np.array_equal(self.P[self.F[m.alive]], np.array(m.pos)[np.array(m.F)[m.alive]])
+            left = np.array([f for f, t in enumerate(m.F) if m.alive[f] and not (keep in t and drop in t)])
+            i, j = (left[k] for k in np.triu_indices(len(left), 1))
+            star = np.isin(self.F, [keep, drop]).any(axis=1)      # nothing changes between the others
+            i, j = i[star[i] | star[j]], j[star[i] | star[j]]
+            Q, G = self.P.copy(), np.where(self.F == drop, keep, self.F)
+            Q[keep] = p
+            old = intersect.faces_cut(self.P[self.F[i]], self.F[i], self.P[self.F[j]], self.F[j], intersect.TOL)
+            new = intersect.faces_cut(Q[G[i]], G[i], Q[G[j]], G[j], intersect.TOL)
+            assert answer == (not (new & ~old).any())
+            seen.append(answer)
+            return answer
+    monkeypatch.setattr(decimate_module, "_Guard", Checked)
+    r = one_pass(V, F, None, None, target, guarded=True)
+    assert seen.count(False) > 20 and seen.count(True) == r[4]["collapses"] > 40
+    assert cuts(r) <= len(intersecting_pairs(V, F))
+
+
+def test_guard_never_costs_the_target(monkeypatch):
+    """If the guard stops too early, the first result stays, with its UVs."""
+    V, F, UV, MAT = double_patchwork()
+    MAT = np.zeros_like(MAT)
+    UV = np.concatenate([V[F][:, :, :2]])                     # one chart per body: nothing blocks
+    monkeypatch.setattr(decimate_module._Guard, "allows", lambda *_a: False)
+    r = decimate(V, F, UV, MAT, 60, [0])
+    assert r[4]["guarded"] is False and r[4]["released_uv_faces"] == 0 and len(r[1]) <= 60
+    assert same_arrays(r, one_pass(V, F, UV, MAT, 60))
+    assert r[4]["intersections_after"] == cuts(r) > r[4]["intersections_before"]
+
+
+@pytest.mark.parametrize("gap, kept", [(0.03, True), (0.1, False)])
+def test_guard_when_both_passes_miss_the_target(gap, kept):
+    """Two closed bodies cannot go below 8 faces: the guarded result must not have more than the first."""
+    V, F = ico(1)
+    V, F = np.vstack([V, V * (1 - gap)]), np.vstack([F, F[:, ::-1] + len(V)])
+    first, guarded = one_pass(V, F, None, None, 4), one_pass(V, F, None, None, 4, guarded=True)
+    assert len(first[1]) == 8 and cuts(first) > 0 == cuts(guarded)
+    assert (len(guarded[1]) <= 8) == kept
+    r = decimate(V, F, None, None, 4)
+    assert same_arrays(r, guarded if kept else first)
+    assert r[4]["guarded"] is kept and r[4]["limited"] and r[4]["intersections_after"] == cuts(r)
+
+
+def test_guard_after_flat_pass():
+    """The guarded run repeats the pass that was kept: here the one that gave up the seams."""
+    V, F, UV, MAT = double_patchwork()
+    target = 150
+    released = np.where((MAT == 0)[:, None, None], 0.0, UV)
+    assert one_pass(V, F, UV, MAT, target)[4]["limited"]
+    assert cuts(one_pass(V, F, released, MAT, target)) > len(intersecting_pairs(V, F))
+    V2, F2, UV2, MAT2, info = r = decimate(V, F, UV, MAT, target, [0])
+    assert info["guarded"] is True and len(F2) <= target and cuts(r) == 0
+    assert info["released_uv_faces"] == (MAT2 == 0).sum() > 0
+    assert (UV2[MAT2 == 0] == 0).all() and (UV2[MAT2 == 1] != 0).any()
+
+
 # -- mesh_prep ----------------------------------------------------------
 
 @pytest.fixture
@@ -347,8 +507,8 @@ def test_prep_builtin(cyl, no_blender):
     p = cyl()
     res = p.run("mesh_prep", decimate=150)
     d = res["summary"]["decimation"]
-    assert d == {"method": "builtin", "target": 150, "faces_before": 624, "faces_after": res["summary"]["faces"],
-                 "applied": True, "released_uv_faces": 0, "blender": None, "blender_version": None}
+    assert d.items() >= {"method": "builtin", "target": 150, "faces_before": 624, "faces_after": res["summary"]["faces"],
+                 "applied": True, "released_uv_faces": 0, "blender": None, "blender_version": None}.items()
     assert d["faces_after"] <= 150
     assert res["summary"]["watertight"] and res["summary"]["euler"] == 2
     codes = {w["code"] for w in res["warnings"]}
@@ -756,3 +916,34 @@ def test_image_outside_the_project_counts_as_missing(patch_project, tmp_path, no
     (tmp_path / "skin.png").write_bytes(b"x")
     assert texture_missing(p.run("mesh_prep")) == [("mat0", "skin.png")]
     assert str(tmp_path) not in p.paths.uv_source.read_text(encoding="utf-8")
+
+
+# -- faces that cut through each other ------------------------------------
+
+def test_prep_counts_intersections(cyl, no_blender):
+    """Two tubes that already cross: counted before and after, but the source's own crossings do not warn."""
+    V, F, _, _ = cylinder(12, 6)
+    p = cyl(np.concatenate([V, V[:, [2, 0, 1]] + [-1, 0, 1]]), np.concatenate([F, F + len(V)]), None, None)
+    res = p.run("mesh_prep", decimate=len(F))
+    d = res["summary"]["decimation"]
+    assert d["intersections_before"] > d["intersections_after"] > 0
+    assert "DECIMATE_INTERSECTS" not in {w["code"] for w in res["warnings"]}
+    d = p.run("mesh_prep", decimate=10_000)["summary"]["decimation"]
+    assert d["applied"] is False and d["intersections_before"] is None and d["intersections_after"] is None
+
+
+@pytest.mark.parametrize("method", ["builtin", "blender"])
+def test_prep_warns_about_new_intersections(cyl, monkeypatch, method):
+    """Whatever decimator returns this: two triangles through each other and a third one far away."""
+    V2 = np.array([(5, 5, 0), (6, 5, 0), (5, 6, 0), (0, 0, 0), (1, 0, 0), (0, 1, 0), (.2, .2, -.5), (.2, .2, .5), (.3, .9, .5)], dtype=float)
+    F2 = np.arange(9).reshape(3, 3)
+    info = {"limited": False, "released_uv_faces": 0}
+    monkeypatch.setattr(decimate_module, "decimate", lambda *a, **kw: (V2, F2, None, np.full(3, -1), info))
+    monkeypatch.setattr(mesh_prep, "_blender_decimate", lambda *a: (V2, F2, {"blender": "x", "blender_version": "1"}))
+    monkeypatch.setattr(mesh_prep, "find_blender", lambda *a: "x")
+    p = cyl(*grid(3, 3), None, None)
+    res = p.run("mesh_prep", decimate=4, decimator=method)
+    d, w = res["summary"]["decimation"], next(w for w in res["warnings"] if w["code"] == "DECIMATE_INTERSECTS")
+    assert (d["intersections_before"], d["intersections_after"]) == (0, 1) == (w["before"], w["after"])
+    V, F = common.load_normalized(p.paths)                      # the two faces near the origin
+    assert w["faces"] == [i for i, t in enumerate(F) if V[t].max() < 2] and len(w["faces"]) == 2

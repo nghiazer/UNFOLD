@@ -92,7 +92,7 @@ Some commitments that come with this:
 1. Reads OBJ with its own parser (concave n-gons are cut by ear clipping); STL, glTF/GLB, PLY and OFF go through trimesh. A glTF scene is flattened using the node transforms, mirroring transforms flip the face winding, and then Y-up is rotated to Z-up.
 2. Welds vertices with an epsilon relative to the bounding box diagonal, drops degenerate and duplicate faces, splits T-junctions.
 3. Makes face winding consistent on each patch; every closed shell gets outward normals (a shell nested inside another is kept as a hollow cavity); open patches get the most plausible guess.
-4. Optional face reduction, followed by another cleanup. The default is `decimate.py` (quadric-error edge collapse in numpy/scipy, deterministic, keeps UVs, materials, borders and topology); Blender running in the background is an alternative that drops UVs and materials.
+4. Optional face reduction, followed by another cleanup. The default is `decimate.py` (quadric-error edge collapse in numpy/scipy, deterministic, keeps UVs, materials, borders and topology). If the reduced mesh has more faces cutting through each other than before (`intersect.py`), it is reduced again refusing such collapses. Blender running in the background is an alternative that drops UVs and materials.
 5. Rates complexity by the number of coplanar face groups (adjacent triangles that differ by less than 0.5°).
 
 The output mesh keeps its source units; only choosing `--height` at the unfold step gives mm.
@@ -197,5 +197,4 @@ Background knowledge loaded when needed: `mesh-prep`, `unfold-engine` and `pack-
 ## 8. Possible extensions
 
 - Adding a paper size: `common.PAPER_SIZES`, then the contract and tests.
-- A check for self-intersections after decimation.
 - Reading several material files named on one OBJ `mtllib` line.

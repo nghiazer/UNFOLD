@@ -1515,6 +1515,24 @@ def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_re
     return lost
 
 
+# --------------------------------------------------------------------------
+# Self-intersections after a reduction (contract section 5a)
+# --------------------------------------------------------------------------
+
+def _compare_intersections(old: Cleaned, new: Cleaned) -> tuple[dict, list[dict]]:
+    """(the two counts of ``decimation``, [DECIMATE_INTERSECTS] if the reduction added some)."""
+    from intersect import intersecting_pairs  # noqa: PLC0415
+
+    before, pairs = len(intersecting_pairs(old.V, old.F)), intersecting_pairs(new.V, new.F)
+    counts = {"intersections_before": before, "intersections_after": len(pairs)}
+    if len(pairs) <= before:
+        return counts, []
+    return counts, [warn(
+        "DECIMATE_INTERSECTS", f"After the reduction {len(pairs)} pairs of faces cut through each other (before: {before}), so "
+        "the paper would collide there. Look at preview_3d.png; a higher --decimate target usually helps.",
+        before=before, after=len(pairs), faces=np.unique(pairs)[:20].tolist())]
+
+
 def _pick_decimator(decimator: str | None, blender: str | None) -> str:
     """Default is the built-in one; a Blender path alone means Blender."""
     if decimator is None:
@@ -1571,7 +1589,9 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
         before = len(cl.F)
         if before <= decimate:
             decimation = {"method": method, "target": decimate, "faces_before": before, "faces_after": before,
-                          "applied": False, "released_uv_faces": 0, "blender": None, "blender_version": None}
+                          "applied": False, "released_uv_faces": 0,
+                          "intersections_before": None, "intersections_after": None,
+                          "blender": None, "blender_version": None}
             warnings.append(warn("DECIMATE_SKIPPED", f"The model has only {before} faces (≤ {decimate}); no decimation needed."))
         else:
             released = 0
@@ -1594,18 +1614,22 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
                                                                 min_height=min_height)
                     released = dinfo["released_uv_faces"]
                     if dinfo["limited"]:
-                        n = len(builtin_decimate(cl.V, cl.F, None, None, decimate, min_height=min_height)[1])
+                        n = len(builtin_decimate(cl.V, cl.F, None, None, decimate, min_height=min_height, guard=False)[1])
                         lower = n if n < len(F2) else None
                 binfo = {"blender": None, "blender_version": None}
             cl2 = _clean(V2, F2, UV2, MAT2, eps_rel, keep_winding=method == "builtin")
             for k, v in cl2.fixes.items():
                 fixes[k] = fixes.get(k, 0) + v
+            before_mesh = cl
             cl = cl2
             oinfo = cl2.info
             if released:                  # the second cleaning may have changed the count
                 released = int(np.isin(cl.MAT, [-1, *flat]).sum())
+            crossings, notes = _compare_intersections(before_mesh, cl)
+            warnings += notes
             decimation = {"method": method, "target": decimate, "faces_before": before, "faces_after": int(len(cl.F)),
                           "applied": True, "released_uv_faces": released,
+                          **crossings,
                           "blender": binfo["blender"], "blender_version": binfo["blender_version"]}
             if released:
                 warnings.append(_uv_released_warning(raw, cl.MAT, flat, released))

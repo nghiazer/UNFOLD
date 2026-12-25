@@ -13,7 +13,7 @@ Command: `.venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--
 - `--drop-uv` (built-in only, with `--decimate`): discard UVs and materials first so they cannot limit the reduction. Never add it unasked.
 - `UV_SET_MISSING` (glTF): a material's texture uses a UV set the file does not contain; those faces have no UVs and print blank.
 - Decimation warnings: `DECIMATE_SKIPPED` (already at or below N); `DECIMATE_LIMITED` (stopped above N; the message suggests `--drop-uv` when that would help); `UV_RELEASED` (UVs of materials without an image given up to reach N).
-- Self-intersections created by decimation are not checked; look at `preview_3d.png`.
+- `DECIMATE_INTERSECTS`: the reduction made faces cut through each other that did not before, and could not avoid it within the target (`decimation.intersections_before/after`). Look at `preview_3d.png`; suggest a higher `--decimate` target.
 - The source unit is unknown until `--height` is chosen at `/unfold`, so this report has no mm.
 
 Reading results: the stdout `summary` first. Main fields in `mesh_report.json`: `watertight`, `winding_consistent`, `boundary_edges`, `non_manifold_edges`, `bodies`, `fixes`, `complexity.level` (`easy` ≤40 planar face groups, `medium` ≤200, `hard` ≤600, `too_many`), `complexity.needs_decimation`.
