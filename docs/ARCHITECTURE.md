@@ -43,7 +43,7 @@ The boundary between the two layers is a hard rule in `CLAUDE.md`: **Claude neve
 ```mermaid
 flowchart LR
     IN["input/model.*<br/>(read-only)"] --> MP[mesh_prep]
-    MP --> NO["work/normalized.obj<br/>work/mesh_report.json<br/>work/preview_3d.png<br/>work/uv_source.json · paint.json"]
+    MP --> NO["work/normalized.obj<br/>work/mesh_report.json<br/>work/preview_3d.png<br/>work/uv_source.json · paint.json<br/>work/baked.png"]
     NO --> UF[unfold]
     ST["state.json<br/>settings + overrides"] --> UF
     UF --> UJ["work/unfold.json<br/>work/unfold_cache.json"]
@@ -92,7 +92,7 @@ Some commitments that come with this:
 1. Reads OBJ with its own parser (concave n-gons are cut by ear clipping); STL, glTF/GLB, PLY and OFF go through trimesh. A glTF scene is flattened using the node transforms, mirroring transforms flip the face winding, and then Y-up is rotated to Z-up.
 2. Welds vertices with an epsilon relative to the bounding box diagonal, drops degenerate and duplicate faces, splits T-junctions.
 3. Makes face winding consistent on each patch; every closed shell gets outward normals (a shell nested inside another is kept as a hollow cavity); open patches get the most plausible guess.
-4. Optional face reduction, followed by another cleanup. The default is `decimate.py` (quadric-error edge collapse in numpy/scipy, deterministic, keeps UVs, materials, borders and topology). If the reduced mesh has more faces cutting through each other than before (`intersect.py`), it is reduced again refusing such collapses. Blender running in the background is an alternative that drops UVs and materials.
+4. Optional face reduction, followed by another cleanup. The default is `decimate.py` (quadric-error edge collapse in numpy/scipy, deterministic, keeps UVs, materials, borders and topology). If the reduced mesh has more faces cutting through each other than before (`intersect.py`), it is reduced again refusing such collapses. With `--bake`, `bake.py` repaints the old look onto the reduced mesh, one chart per face, with the colours of the closest points of the old surface. Blender running in the background is an alternative that drops UVs and materials.
 5. Rates complexity by the number of coplanar face groups (adjacent triangles that differ by less than 0.5°).
 
 The output mesh keeps its source units; only choosing `--height` at the unfold step gives mm.

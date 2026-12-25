@@ -20,7 +20,7 @@ UNFOLD is a workspace for [Claude Code](https://claude.com/claude-code) that rep
 - **Correct mountain/valley folds**: mountain folds are dash-dot lines, valley folds are evenly dashed lines, still distinguishable when printed in black and white.
 - **Smart glue flaps**: exactly one flap per seam pair, with automatic side switching, shrinking and angled trimming so flaps do not cover other faces; an edge that is too short gets its flap hidden automatically, with a warning.
 - **Texture printing** (optional, off by default): `/edit-artwork <name> on` prints the model's texture, material colours or vertex colours on the pieces, with bleed past the cut lines. A picture needs a model with UVs; plain colours do not.
-- **Built-in face reduction**: `/prep <name> --decimate N` needs no extra software and keeps UVs and materials.
+- **Built-in face reduction**: `/prep <name> --decimate N` needs no extra software and keeps UVs and materials. Where many small UV charts block the target, `--bake` repaints the picture onto the reduced mesh.
 - **Local manual edits**: cut or join single edges, flip or hide flaps, lock a page, rotate or move a piece. Each change only affects the pieces involved, and undoing it restores the exact previous result.
 - **Shape-aware page packing**: small pieces nest into the concave parts of larger ones, using as few pages as possible; the result is deterministic (a rerun produces identical bytes).
 - **Print-ready output**: PDF and SVG at true size, a 50 mm ruler to check the print scale, a legend, seam pair IDs `P001` on both sides of each glue edge, and piece IDs `I1`.
@@ -140,8 +140,8 @@ Script messages, printed text and Claude's replies are in English.
 
 ## Current limitations
 
-- With `--decimate`, a model whose textured parts have many small UV charts may stop above the target unless `--drop-uv` is given (which loses the texture and colours).
-- With texture printing, a face with neither UVs nor any colour stays blank, and images over 400 megapixels are not used. Vertex colours keep one value per corner when `--decimate` reduces the mesh, so fine painted detail is lost.
+- With `--decimate`, a model whose textured parts have many small UV charts may stop above the target unless `--bake` (repaints the picture onto the reduced mesh, but gives up cutting along UV seams) or `--drop-uv` (loses the picture) is given.
+- With texture printing, a face with neither UVs nor any colour stays blank, and images over 400 megapixels are not used. Vertex colours keep one value per corner when `--decimate` reduces the mesh; `--bake` keeps the painted detail in between.
 - Decimation checks for faces that newly cut through each other and avoids them where it can (`DECIMATE_INTERSECTS` reports the rest), but surfaces that cross exactly along mesh edges are not found.
 
 ## Contributing

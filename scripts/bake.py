@@ -1,4 +1,4 @@
-"""Closest points between two versions of a mesh (contract section 5b). A library, used by ``mesh_prep.py``.
+"""Closest points between two versions of a mesh (contract section 5c). A library, used by ``mesh_prep.py``.
 
 ``closest`` finds the exact closest point of a surface for many points at once. The triangles are cut into cells
 of about one size. A tree proposes the cells nearest to a small block of points, a cheap lower bound drops most of
@@ -288,3 +288,237 @@ def closest(V0, F0, points, normals, allowed=None) -> tuple[np.ndarray, np.ndarr
     Faces at the same distance: the lowest index.
     """
     return _Surface(V0, F0).closest(points, normals, allowed)
+
+
+# --------------------------------------------------------------------------
+# Baking
+# --------------------------------------------------------------------------
+
+MIN_DETAIL = 1024        # texels along the side of a square with the area of the mesh, whatever the source has
+TINT_DETAIL = 8          # texels per source face with vertex colours
+PRINT_MM, PRINT_DPI = 150.0, 72      # the smallest print (side of a square with the area of the mesh) ...
+SQUEEZE = 3.0                        # ... and how many of its pixels away its sampler may look
+SIDE_STEP = 64           # sides are a multiple of this, so that the reduced copies of the atlas divide it evenly
+SAMPLES = 1 << 20        # samples and texels painted at once
+EDGE_IN = 1e-3           # edge samples lie this far inside: on the edge itself the neighbour is just as close
+
+
+def _areas(V, F) -> np.ndarray:
+    return np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2
+
+
+def _source_density(V0, F0, look) -> tuple[np.ndarray, float]:
+    """(source texels per unit of length on each old face, 0 without an image; the density worth keeping)."""
+    area = _areas(V0, F0)
+    density, tinted = np.zeros(len(F0)), 0
+    for f in look.faces:
+        texture, uv, colors = look.surface(f)
+        tinted += colors is not None
+        if not texture.flat and area[f] > 0:
+            h, w = texture.levels[0].shape[:2]
+            (a, b), (c, d) = (uv[1:] - uv[0]) * (w, h)
+            density[f] = np.sqrt(abs(a * d - b * c) / 2 / area[f])
+    want = max(MIN_DETAIL, np.sqrt(TINT_DETAIL * tinted)) / np.sqrt(area.sum())
+    at = np.nonzero(density)[0]
+    if len(at):                                               # what 90 % of the textured surface has or stays below
+        at = at[np.argsort(density[at], kind="stable")]
+        share = np.cumsum(area[at])
+        want = max(want, density[at[min(np.searchsorted(share, 0.9 * share[-1]), len(at) - 1)]])
+    return density, float(want)
+
+
+class _Charts:
+    """Every face as a triangle standing on its longest side: that side runs right from the origin, corner ``first``
+    to the next, and the last corner lies above it. Turned at most, never mirrored."""
+
+    def __init__(self, V, F):
+        T = V[F]
+        length = np.linalg.norm(np.roll(T, -1, axis=1) - T, axis=2)
+        self.first = length.argmax(1)
+        n = np.arange(len(F))
+        A, B, C = (T[n, (self.first + k) % 3] for k in range(3))
+        self.base = length[n, self.first]
+        along = (B - A) / np.maximum(self.base, 1e-300)[:, None]
+        self.top = np.clip(_dot(C - A, along), 0.0, self.base)
+        self.height = np.linalg.norm(C - A - self.top[:, None] * along, axis=1)
+        self.size = float(np.sqrt((self.base * self.height).sum() / 2))      # side of a square with the same area
+
+    def pad(self, density: float) -> float:
+        """Texels around each chart that repeat its edge."""
+        return SQUEEZE * self.size * density * 25.4 / (PRINT_MM * PRINT_DPI) + 3.0
+
+    def pack(self, density: float, side: int):
+        """Corners (m, 3, 2) of all charts in texels, y up, or None if they do not fit: shelves of triangles that
+        stand and hang by turns, highest first, two pads apart."""
+        pad = self.pad(density)
+        gap = 2 * pad
+        L, T, H = ((v * density).tolist() for v in (self.base, self.top, self.height))
+        out = np.empty((len(L), 3, 2))
+        y, shelf, placed = pad, 0.0, None
+        for i in np.argsort(-self.height, kind="stable").tolist():
+            for _ in range(2):
+                if placed is None:
+                    shelf, placed = H[i], ([], [])
+                    if y + shelf > side - pad:
+                        return None
+                spots = []
+                for hang in (0, 1):
+                    top = L[i] - T[i] if hang else T[i]
+                    same, other = placed[hang], placed[1 - hang]
+                    x = max(pad, same[-1][0] + same[-1][1] + gap) if same else pad
+                    for q in reversed(other):
+                        if q[0] + q[1] + gap <= x:
+                            break
+                        x = max(x, _beside(q, (L[i], top, H[i]), shelf, gap))
+                    spots.append((x, hang, top))
+                x, hang, top = min(spots)
+                if x + L[i] <= side - pad:
+                    break
+                if not (placed[0] or placed[1]):
+                    return None                               # wider than the atlas
+                y, placed = y + shelf + gap, None
+            placed[hang].append((x, L[i], top, H[i]))
+            corners = [(x, y), (x + L[i], y), (x + top, y + H[i])]
+            if hang:                                          # half a turn: the longest side runs left at the top
+                corners = [(x + L[i], y + shelf), (x, y + shelf), (x + top, y + shelf - H[i])]
+            for k in range(3):
+                out[i, (self.first[i] + k) % 3] = corners[k]
+        return out
+
+
+def _beside(q, new, shelf: float, gap: float) -> float:
+    """Smallest x that keeps the triangle ``new`` (base, top, height), hanging from the top of the shelf, ``gap`` away
+    from the standing triangle ``q`` (x, base, top, height) on its left. The same with both upside down."""
+    x, base, top, height = q
+    L, t, h = new
+    spots = [x + base + gap]
+    if height > 0:                                            # along the right side of q
+        nx, ny = height, base - top
+        n = float(np.hypot(nx, ny))
+        spots.append(((gap * n + nx * (x + base)) - min(ny * shelf, nx * t + ny * (shelf - h))) / nx)
+    if h > 0:                                                 # along the left side of the new one
+        n = float(np.hypot(h, t))
+        spots.append((gap * n - t * shelf + max(h * (x + base), h * (x + top) + t * height)) / h)
+    return min(spots)
+
+
+def _arrange(charts: _Charts, want: float, max_side: int):
+    """(density, side, corners): the smallest atlas for the density ``want``, or the best density for ``max_side``."""
+    from common import UnfoldError
+    largest = max(1, max_side // SIDE_STEP) * SIDE_STEP if max_side >= SIDE_STEP else max_side
+    side = charts.size * want
+    while side < largest:
+        side = int(np.ceil(side / SIDE_STEP)) * SIDE_STEP
+        corners = charts.pack(want, min(side, largest))
+        if corners is not None:
+            return want, min(side, largest), corners
+        side = max(side * 1.04, side + 1)
+    corners = charts.pack(want, largest)
+    if corners is not None:
+        return want, largest, corners
+    lo, hi, best = 0.0, want, None
+    for _ in range(16):
+        mid = (lo + hi) / 2
+        corners = charts.pack(mid, largest)
+        if corners is None:
+            hi = mid
+        else:
+            lo, best = mid, corners
+    if best is None:
+        raise UnfoldError("BAD_DECIMATE", f"{len(charts.base)} faces are too many to bake into a picture of "
+                          f"{largest} x {largest} pixels; use a lower --decimate target.", {"faces": len(charts.base)})
+    return lo, largest, best
+
+
+def _curve(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Rank along a curve that keeps neighbours together."""
+    out = np.zeros(len(x), np.int64)
+    for b in range(16):
+        out |= ((x >> b & 1) << 2 * b) | ((y >> b & 1) << 2 * b + 1)
+    return out
+
+
+def _samples(Q: np.ndarray, pad: float, side: int):
+    """What to paint of one chart with corners ``Q``: (texel indices, sample of each, barycentric samples (n, 3)).
+
+    A texel with its centre in the chart has a sample of its own; those up to ``pad`` around it share the samples
+    along the nearest side, about one per texel.
+    """
+    lo = np.maximum(np.floor(Q.min(0) - pad), 0).astype(np.int64)
+    hi = np.minimum(np.ceil(Q.max(0) + pad), side).astype(np.int64)
+    x, y = (v.ravel() for v in np.meshgrid(np.arange(lo[0], hi[0]), np.arange(lo[1], hi[1])))
+    order = np.argsort(_curve(x - lo[0], y - lo[1]), kind="stable")
+    x, y = x[order], y[order]
+    p = np.stack([x + 0.5, y + 0.5], 1)
+    index = (side - 1 - y) * side + x
+    e = np.roll(Q, -1, axis=0) - Q
+    length = np.hypot(e[:, 0], e[:, 1])
+    area2 = e[0, 0] * e[1, 1] - e[0, 1] * e[1, 0]
+    bary = np.zeros((len(p), 3))
+    inside = np.full(len(p), area2 > 0)
+    for k in range(3):                                        # weight of corner k + 2 from the side opposite to it
+        w = p - Q[k]
+        bary[:, (k + 2) % 3] = (e[k, 0] * w[:, 1] - e[k, 1] * w[:, 0]) / max(area2, 1e-300)
+        inside &= bary[:, (k + 2) % 3] >= 0
+    own = np.nonzero(inside)[0]
+    around = np.nonzero(~inside)[0]
+    w = p[around, None] - Q
+    t = np.clip(np.einsum("nkx,kx->nk", w, e) / np.maximum(length ** 2, 1e-300), 0.0, 1.0)
+    d2 = ((w - t[..., None] * e) ** 2).sum(2)
+    k = d2.argmin(1)
+    n = np.arange(len(k))
+    near = d2[n, k] <= pad * pad
+    around, k, t = around[near], k[near], t[n, k][near]
+    parts = np.maximum(np.ceil(length), 1).astype(np.int64)
+    start = np.append(0, np.cumsum(parts + 1))
+    edge = np.zeros((start[-1], 3))
+    for s in range(3):
+        at = np.arange(parts[s] + 1) / parts[s]
+        edge[start[s]:start[s + 1], s], edge[start[s]:start[s + 1], (s + 1) % 3] = 1 - at, at
+    edge = edge * (1 - EDGE_IN) + EDGE_IN / 3
+    which = start[k] + np.floor(t * parts[k] + 0.5).astype(np.int64)
+    return (index[np.concatenate([own, around])], np.concatenate([np.arange(len(own)), len(own) + which]),
+            np.concatenate([bary[own], edge]))
+
+
+def bake(V0, F0, look, V1, F1, *, max_side: int = 4096) -> tuple:
+    """Repaint the ``look`` (``artwork.Look``) of the mesh ``V0``, ``F0`` onto the reduced mesh ``V1``, ``F1``.
+
+    Returns (square PIL image RGB, uv (m, 3, 2)). Every new face has a chart of its own, all at one scale, and every
+    texel shows the old colour at the closest point of the old surface that looks the same way.
+    """
+    from PIL import Image
+    V0, V1 = np.asarray(V0, dtype=float), np.asarray(V1, dtype=float)
+    F0, F1 = np.asarray(F0, dtype=np.int64), np.asarray(F1, dtype=np.int64)
+    density, want = _source_density(V0, F0, look)
+    charts = _Charts(V1, F1)
+    scale, side, corners = _arrange(charts, want, max_side)
+    pad = charts.pad(scale)
+    surface, normal, T1 = _Surface(V0, F0), unit_normals(V1, F1), V1[F1]
+    rgb = np.zeros((side * side, 3), np.uint8)
+    painted = np.zeros(side * side, bool)
+    held: list[tuple] = []
+
+    def paint():
+        """Colour the charts collected so far."""
+        count = [len(b) for _, _, b, _ in held]
+        new = np.repeat([f for *_, f in held], count)
+        bary = np.concatenate([b for _, _, b, _ in held])
+        face, at = surface.closest(np.einsum("nk,nkx->nx", bary, T1[new]), normal[new])
+        colours = look.colours(face, at, density[face] / scale)
+        start = 0
+        for (index, sample, *_), n in zip(held, count):
+            rgb[index] = colours[start:start + n][sample]
+            painted[index] = True
+            start += n
+        held.clear()
+
+    waiting = 0
+    for f in range(len(F1)):
+        held.append((*_samples(corners[f], pad, side), f))
+        waiting += len(held[-1][0]) + len(held[-1][2])
+        if waiting >= SAMPLES or f == len(F1) - 1:
+            paint()
+            waiting = 0
+    rgb[~painted] = np.floor(rgb.sum(0) / max(int(painted.sum()), 1) + 0.5).astype(np.uint8)
+    return Image.fromarray(rgb.reshape(side, side, 3)), corners / side

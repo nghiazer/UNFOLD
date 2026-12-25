@@ -3,7 +3,7 @@
 ``page_artwork`` rasterises one image per sheet. All geometry comes from ``unfold.json`` and
 ``layout.json``; UVs, materials, vertex colours and image paths come from ``work/uv_source.json`` and
 ``work/paint.json``. This is a library: ``render_preview.py`` and ``export_print.py`` put the image under the line
-work. ``Look`` is the one implementation of the colour rules.
+work, and ``bake.py`` takes its colours from ``Look``, so there is one implementation of the colour rules.
 
 How a sheet is painted:
 1. Every pixel whose centre lies in a face gets that face's colour, through the affine map from the sheet
@@ -447,7 +447,7 @@ def _blend(image: np.ndarray, u, v, wrap: tuple, tile: tuple) -> np.ndarray:
 
 
 class Look:
-    """The printed colours of a mesh: what ``page_artwork`` lays out on the sheets.
+    """The printed colours of a mesh: what ``page_artwork`` lays out on the sheets and ``bake.bake`` repaints.
 
     ``materials``: entries as in ``uv_source.json``; ``fmt``: suffix of the source file, such as ".glb";
     ``faces``: face -> (material, uv (3, 2) or None, colors (3, 4) or None); ``open_image(rel)``: path of an image

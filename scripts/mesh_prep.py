@@ -3,7 +3,7 @@
 Usage:
     .venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y]
                                           [--decimate N] [--decimator builtin|blender]
-                                          [--blender PATH] [--drop-uv]
+                                          [--blender PATH] [--drop-uv | --bake]
 
 Pipeline (see docs/CONTRACT.md sections 1, 2, 5):
 
@@ -16,8 +16,10 @@ Pipeline (see docs/CONTRACT.md sections 1, 2, 5):
    nested inside another one is kept as a cavity), best guess for open patches;
 4. optional ``--decimate N``, then cleaned again: built in (scripts/decimate.py, keeps UVs
    and materials) or, on request, through Blender in background mode (drops them);
+   With ``--bake`` the picture is repainted if UVs and materials keep the target out of reach or
+   the mesh has colours of its own (scripts/bake.py);
 5. write normalized.obj, uv_source.json (if the input had UVs), paint.json (vertex colours, flat
-   colours without UVs), mesh_report.json and preview_3d.png.
+   colours without UVs, or a baked picture), mesh_report.json and preview_3d.png.
 
 Never writes into ``input/`` and never touches ``state.json``.
 """
@@ -1788,9 +1790,9 @@ def _write_paint(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_rel: s
     return True
 
 
-def _write_paint_json(paths, mesh_hash: str, source_rel: str, mats: list[dict], rows: list[dict]) -> None:
+def _write_paint_json(paths, mesh_hash: str, source_rel: str, mats: list[dict], rows: list[dict], baked: bool = False) -> None:
     common.write_json(paths.paint, {
-        "version": 1, "mesh_hash": mesh_hash, "source_file": source_rel, "baked": False, "materials": mats, "faces": rows,
+        "version": 1, "mesh_hash": mesh_hash, "source_file": source_rel, "baked": baked, "materials": mats, "faces": rows,
     })
 
 
@@ -1828,6 +1830,57 @@ def _coarse_warnings(old: Cleaned, cl: Cleaned, hint: str = "") -> list[dict]:
 
 
 # --------------------------------------------------------------------------
+# Baking (contract section 5c)
+# --------------------------------------------------------------------------
+
+def _can_bake(raw: RawMesh, cl: Cleaned) -> bool:
+    """Is there anything to print: an image, a flat colour or colours of the mesh?"""
+    blank = [k for k in _flat_materials(raw) if raw.materials[k].get("base_color") is None]
+    shown = _uv_mask(cl) & ~np.isin(cl.MAT, [-1, *blank])
+    return bool(shown.any()) or bool(_paint_rows(raw, cl))
+
+
+def _bake(paths, raw: RawMesh, old: Cleaned, new: Cleaned, source_rel: str, seam_source: str) -> tuple:
+    """(atlas image, its UVs, warnings): the look of ``old`` painted onto the faces of ``new``.
+
+    ``seam_source``: the project's setting, which may ask for seams that a baked mesh does not have.
+    """
+    from artwork import Look  # noqa: PLC0415
+    from bake import bake as paint_atlas  # noqa: PLC0415
+
+    rows = {r["face"]: r for r in _uv_rows(old)}
+    mats, lost = _material_entries(paths, raw, {r["material"] for r in rows.values()})
+    rows.update({r["face"]: r for r in _paint_rows(raw, old)})
+    _name_default(mats, list(rows.values()), source_rel)
+    faces = {f: (r["material"], np.array(r["uv"]) if "uv" in r else None, np.array(r["colors"]) if "colors" in r else None)
+             for f, r in sorted(rows.items())}
+    look = Look(mats, Path(source_rel).suffix.lower(), faces, lambda rel: _project_file(paths, rel))
+    image, uv = paint_atlas(old.V, old.F, look, new.V, new.F)
+    auto = ""
+    if seam_source in ("uv", "material"):
+        auto = f" This project is set to --seams {seam_source}, so run: /unfold {paths.name} --seams auto."
+    return image, uv, [*lost, warn(
+        "TEXTURE_BAKED", f"The picture was repainted onto the {len(new.F)} faces of the reduced mesh (work/baked.png, "
+        f"{image.size[0]} x {image.size[1]} pixels). The reduced mesh has no UV seams, so /unfold --seams uv and "
+        "--seams material are not available; auto and parts work." + auto, faces=int(len(new.F)), size=list(image.size))]
+
+
+def _project_file(paths, rel: str) -> Path | None:
+    """An existing file inside the project folder, else None."""
+    p = (paths.root / rel).resolve()
+    return p if p.is_relative_to(paths.root.resolve()) and p.is_file() else None
+
+
+def _write_baked(paths, image, uv: np.ndarray, mesh_hash: str, source_rel: str) -> None:
+    """Write work/baked.png and the paint.json that puts it on every face."""
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    common._atomic_write_bytes(paths.baked, buf.getvalue())
+    _write_paint_json(paths, mesh_hash, source_rel, [{"name": "baked", "image": paths.rel(paths.baked), "base_color": None}],
+                      [{"face": i, "material": 0, "uv": t} for i, t in enumerate(np.asarray(uv).tolist())], baked=True)
+
+
+# --------------------------------------------------------------------------
 # Self-intersections after a reduction (contract section 5a)
 # --------------------------------------------------------------------------
 
@@ -1859,7 +1912,7 @@ def _pick_decimator(decimator: str | None, blender: str | None) -> str:
 
 
 def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator=None,
-        drop_uv=False) -> dict:
+        drop_uv=False, bake=False) -> dict:
     paths = common.get_paths(name)
     state = common.load_state(paths)
     settings = state.get("settings") or {}
@@ -1883,6 +1936,9 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
     if drop_uv and (decimate is None or method != "builtin"):
         raise UnfoldError("BAD_DECIMATE", "--drop-uv works only together with --decimate and the built-in decimator.",
                           {"drop_uv": True, "decimate": decimate, "decimator": method})
+    if bake and (decimate is None or method != "builtin" or drop_uv):
+        raise UnfoldError("BAD_DECIMATE", "--bake works only together with --decimate and the built-in decimator, "
+                          "and not with --drop-uv.", {"bake": True, "decimate": decimate, "decimator": method, "drop_uv": bool(drop_uv)})
     exe = find_blender(blender) if decimate is not None and method == "blender" else None   # fail early
 
     src = _locate_source(paths, state)
@@ -1898,17 +1954,22 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
 
     decimation = None
     uv_dropped = False
+    picture = None                        # (image, UVs) of a bake
     if decimate is not None:
         before = len(cl.F)
         if before <= decimate:
             decimation = {"method": method, "target": decimate, "faces_before": before, "faces_after": before,
                           "applied": False, "released_uv_faces": 0,
+                          "baked": False,
                           "intersections_before": None, "intersections_after": None,
                           "blender": None, "blender_version": None}
             warnings.append(warn("DECIMATE_SKIPPED", f"The model has only {before} faces (≤ {decimate}); no decimation needed."))
         else:
             released = 0
             lower = None                  # face count without UVs and materials, if that would help
+            can_bake = baking = False
+            flags = (f" --up {up}" if explicit_up else "") + (          # for the commands that warnings suggest
+                f" --weld-epsilon {eps_rel:g}" if weld_epsilon is not None else "")
             if method == "blender":
                 V2, F2, binfo = _blender_decimate(cl.V, cl.F, decimate, exe)
                 UV2, MAT2 = None, np.full(len(F2), -1, dtype=np.int64)
@@ -1927,8 +1988,15 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
                                                                 min_height=min_height)
                     released = dinfo["released_uv_faces"]
                     if dinfo["limited"]:
-                        n = len(builtin_decimate(cl.V, cl.F, None, None, decimate, min_height=min_height, guard=False)[1])
+                        bare = builtin_decimate(cl.V, cl.F, None, None, decimate, min_height=min_height, guard=bake)
+                        n = len(bare[1])
                         lower = n if n < len(F2) else None
+                        can_bake = lower is not None and _can_bake(raw, cl)
+                        baking = bake and can_bake
+                        if baking:
+                            (V2, F2, UV2, MAT2, _), released, lower = bare, 0, None
+                    if bake and not baking and _colored(cl).any():      # one colour per corner would be too few
+                        baking, released, UV2, MAT2 = True, 0, None, np.full(len(F2), -1, dtype=np.int64)
                 binfo = {"blender": None, "blender_version": None}
             cl2 = _clean(V2, F2, UV2, MAT2, eps_rel, keep_winding=method == "builtin")
             for k, v in cl2.fixes.items():
@@ -1938,13 +2006,18 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
             oinfo = cl2.info
             if released:                  # the second cleaning may have changed the count
                 released = int(np.isin(cl.MAT, [-1, *flat]).sum())
-            if not uv_dropped:
+            if not uv_dropped and not baking:
                 cl.COL = _transfer_colors(before_mesh, cl)
-                warnings += _coarse_warnings(before_mesh, cl)
+                keep = f" To keep it, re-run: /prep {name} --decimate {decimate} --bake{flags}."
+                warnings += _coarse_warnings(before_mesh, cl, keep)
+            if baking:
+                *picture, notes = _bake(paths, raw, before_mesh, cl, source_rel, settings.get("seam_source", "auto"))
+                warnings += notes
             crossings, notes = _compare_intersections(before_mesh, cl)
             warnings += notes
             decimation = {"method": method, "target": decimate, "faces_before": before, "faces_after": int(len(cl.F)),
                           "applied": True, "released_uv_faces": released,
+                          "baked": baking,
                           **crossings,
                           "blender": binfo["blender"], "blender_version": binfo["blender_version"]}
             if released:
@@ -1956,10 +2029,12 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
             if method == "builtin" and len(cl.F) > decimate:
                 hint = ""
                 if lower is not None:
-                    flags = (f" --up {up}" if explicit_up else "") + (
-                        f" --weld-epsilon {eps_rel:g}" if weld_epsilon is not None else "")
                     hint = (f" UVs and materials are what blocks it: without them about {lower} faces are possible, "
                             f"re-run: /prep {name} --decimate {decimate} --drop-uv{flags}.")
+                    if can_bake:
+                        hint = (f" UVs and materials are what blocks it: without them about {lower} faces are possible. "
+                                f"To repaint the picture onto the reduced mesh, re-run: /prep {name} --decimate {decimate} --bake{flags}. "
+                                f"To give the picture up, re-run: /prep {name} --decimate {decimate} --drop-uv{flags}.")
                 warnings.append(warn(
                     "DECIMATE_LIMITED",
                     f"Decimation stopped at {len(cl.F)} faces (target {decimate}): going further would change the topology, "
@@ -2036,8 +2111,13 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
         files.append(paths.rel(paths.uv_source))
     elif paths.uv_source.exists():
         paths.uv_source.unlink()       # stale from an earlier run
-    if _write_paint(paths, raw, cl, mesh_hash, source_rel):
-        files.append(paths.rel(paths.paint))
+    if picture is None:
+        paths.baked.unlink(missing_ok=True)
+        if _write_paint(paths, raw, cl, mesh_hash, source_rel):
+            files.append(paths.rel(paths.paint))
+    else:
+        _write_baked(paths, *picture, mesh_hash, source_rel)
+        files += [paths.rel(paths.paint), paths.rel(paths.baked)]
 
     vmin, vmax = V.min(axis=0), V.max(axis=0)
     report = {
@@ -2095,13 +2175,17 @@ def _cli(argv: list[str]) -> dict:
     ap.add_argument("--blender", default=None, metavar="PATH", help="path to Blender (found automatically by default); implies --decimator blender")
     ap.add_argument("--drop-uv", action="store_true",
                     help="discard UVs and materials before the built-in decimation, so that they cannot limit it")
+    ap.add_argument("--bake", action="store_true",
+                    help="repaint the picture on the reduced mesh, if UVs and materials stop the built-in decimation or the model has vertex or face colours")
     ns = ap.parse_args(argv)
     if ns.blender is not None and ns.decimator == "builtin":
         ap.error("--blender cannot be combined with --decimator builtin")
     if ns.drop_uv and (ns.decimate is None or ns.blender is not None or ns.decimator == "blender"):
         ap.error("--drop-uv works only together with --decimate and the built-in decimator")
+    if ns.bake and (ns.decimate is None or ns.blender is not None or ns.decimator == "blender" or ns.drop_uv):
+        ap.error("--bake works only together with --decimate and the built-in decimator, and not with --drop-uv")
     return run(ns.name, weld_epsilon=ns.weld_epsilon, up=ns.up, decimate=ns.decimate, blender=ns.blender,
-               decimator=ns.decimator, drop_uv=ns.drop_uv)
+               decimator=ns.decimator, drop_uv=ns.drop_uv, bake=ns.bake)
 
 
 main = common.cli(SCRIPT, _cli)

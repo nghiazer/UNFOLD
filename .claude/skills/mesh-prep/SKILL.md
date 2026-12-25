@@ -5,14 +5,15 @@ description: Normalises a 3D mesh (weld vertices, drop degenerate faces, unify n
 
 # mesh-prep
 
-Command: `.venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y] [--decimate N] [--decimator builtin|blender] [--blender PATH] [--drop-uv]`
+Command: `.venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--up z|y] [--decimate N] [--decimator builtin|blender] [--blender PATH] [--drop-uv | --bake]`
 
 - Input: `projects/<name>/input/<file>` (OBJ, STL, glTF/GLB). Output: `work/normalized.obj` (only `v`/`f`, welded, outward normals, source units, Z-up), `work/mesh_report.json`, `work/preview_3d.png` (4 views), and `work/uv_source.json` if the source file has UV/materials.
 - `--weld-epsilon` is relative to the bbox diagonal. `--up y` for Y-up OBJ/STL; glTF is rotated automatically.
 - `--decimate N`: reduce to at most N faces. Default `--decimator builtin` (no other software; keeps UVs, materials, borders and topology). `--decimator blender` (implied by `--blender PATH`) drops UVs and materials (`UV_DROPPED`); only it can give `BLENDER_NOT_FOUND`/`BLENDER_FAILED`.
 - `--drop-uv` (built-in only, with `--decimate`): discard UVs and materials first so they cannot limit the reduction. Never add it unasked.
+- `--bake` (built-in only, with `--decimate`, not with `--drop-uv`): when UVs block the target, or the model has vertex colours, repaint the old look onto the reduced mesh (`work/baked.png`, `TEXTURE_BAKED`, `decimation.baked`). Then `--seams uv|material` give `NO_UV`; `auto` and `parts` work. Slow with large textures (a minute or more). Suggest it before `--drop-uv`.
 - `UV_SET_MISSING` (glTF): a material's texture uses a UV set the file does not contain; those faces have no UVs and print blank.
-- Decimation warnings: `DECIMATE_SKIPPED` (already at or below N); `DECIMATE_LIMITED` (stopped above N; the message suggests `--drop-uv` when that would help); `UV_RELEASED` (UVs of materials without an image given up to reach N); `COLORS_COARSE` (vertex colours are kept only at the corners of the reduced mesh).
+- Decimation warnings: `DECIMATE_SKIPPED` (already at or below N); `DECIMATE_LIMITED` (stopped above N; the message suggests `--bake` and `--drop-uv` when they would help); `UV_RELEASED` (UVs of materials without an image given up to reach N); `COLORS_COARSE` (vertex colours are kept only at the corners of the reduced mesh; suggest `--bake`).
 - `DECIMATE_INTERSECTS`: the reduction made faces cut through each other that did not before, and could not avoid it within the target (`decimation.intersections_before/after`). Look at `preview_3d.png`; suggest a higher `--decimate` target.
 - The source unit is unknown until `--height` is chosen at `/unfold`, so this report has no mm.
 
