@@ -41,8 +41,8 @@ class Doc:
         self.bin += data
         self.json["accessors"].append({
             "bufferView": len(self.json["bufferViews"]) - 1, "count": len(rows),
-            "componentType": {"f": 5126, "H": 5123, "I": 5125}[fmt],
-            "type": {1: "SCALAR", 2: "VEC2", 3: "VEC3"}[len(rows[0])], **extra})
+            "componentType": {"f": 5126, "B": 5121, "H": 5123, "I": 5125}[fmt],
+            "type": {1: "SCALAR", 2: "VEC2", 3: "VEC3", 4: "VEC4"}[len(rows[0])], **extra})
         return len(self.json["accessors"]) - 1
 
     def material(self, name, *, tex=True, color=None, **extra) -> int:
@@ -55,11 +55,13 @@ class Doc:
         self.json["materials"].append({"name": name, "pbrMetallicRoughness": pbr, **extra})
         return len(self.json["materials"]) - 1
 
-    def quad(self, material, sets, dx=0.0) -> dict:
-        """A primitive; ``sets``: {set number: accessor index or UV rows}."""
+    def quad(self, material, sets, dx=0.0, colors=None) -> dict:
+        """A primitive; ``sets``: {set number: accessor index or UV rows}; ``colors``: accessor of COLOR_0."""
         attributes = {"POSITION": self.accessor([(x + dx, y, z) for x, y, z in QUAD])}
         for n, uv in sets.items():
             attributes[f"TEXCOORD_{n}"] = uv if isinstance(uv, int) else self.accessor(uv)
+        if colors is not None:
+            attributes["COLOR_0"] = colors
         return {"attributes": attributes, "indices": self.accessor([(i,) for i in (0, 1, 2, 0, 2, 3)], "I"),
                 "material": material}
 
@@ -387,3 +389,105 @@ def test_no_way_out_of_the_folder(prep_files, projects_root, monkeypatch, uri, w
         assert isinstance(res, common.UnfoldError) and res.code == "MESH_UNREADABLE"
         text = res.message
     assert str(projects_root) not in text and projects_root.as_posix().replace("/", "%2F") not in text
+
+
+# --------------------------------------------------------------------------
+# Texture wrap modes
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("sampler, expected", [
+    ({}, None), ({"wrapS": 10497, "wrapT": 10497}, None), (None, None),
+    ({"wrapS": 33071}, ["clamp", "repeat"]), ({"wrapT": 33648}, ["repeat", "mirror"]),
+    ({"wrapS": 33648, "wrapT": 33071}, ["mirror", "clamp"]),
+])
+def test_wrap_modes(prep, sampler, expected):
+    d = Doc()
+    if sampler is not None:
+        d.json["samplers"] = [{"magFilter": 9729}, sampler]
+        d.json["textures"] = [{"source": 0, "sampler": 1}]
+    d.mesh(d.quad(d.material("m"), {0: UV0}), d.quad(d.material("flat", tex=False, color=[1, 0, 0, 1]), {0: UV0}, dx=2))
+    _, data, _ = prep(d)
+    m, flat = data["materials"]
+    assert m.get("wrap") == expected and ("wrap" in m) == (expected is not None) and "wrap" not in flat
+
+
+# --------------------------------------------------------------------------
+# Vertex colours (paint.json)
+# --------------------------------------------------------------------------
+
+RGBA = [(1.0, 0.0, 0.0, 1.0), (0.0, 0.5, 0.0, 0.25), (0.25, 0.75, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0)]       # corners A B C D
+
+
+def paint_of(res):
+    path = common.get_paths(res["project"]).paint
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def color_at(res, x, y) -> list[tuple]:
+    """The different colours of the face corners at (x, y)."""
+    V, F = common.load_normalized(common.get_paths(res["project"]))
+    return sorted({tuple(round(c, 6) for c in f["colors"][i]) for f in paint_of(res)["faces"] if "colors" in f
+                   for i, v in enumerate(F[f["face"]]) if np.allclose(V[v][:2], (x, y))})
+
+
+@pytest.mark.parametrize("fmt, top, alpha", [("f", 1, True), ("f", 1, False), ("B", 255, True), ("H", 65535, True), ("H", 65535, False)])
+def test_vertex_colors(prep, fmt, top, alpha):
+    """Every encoding of COLOR_0 gives fractions; RGB gets alpha 1; the numbers stay linear."""
+    rows = [c if alpha else c[:3] for c in RGBA]
+    if top > 1:
+        rows = [tuple(round(x * top) for x in c) for c in rows]
+    d = Doc()
+    extra = {"normalized": True} if top > 1 else {}
+    d.mesh(d.quad(d.material("m"), {0: UV0}, colors=d.accessor(rows, fmt, **extra)))
+    res, data, _ = prep(d)
+    paint = paint_of(res)
+    assert [f["face"] for f in paint["faces"]] == [0, 1] and paint["mesh_hash"] == data["mesh_hash"] and paint["baked"] is False
+    assert [f["uv"] for f in paint["faces"]] == [f["uv"] for f in data["faces"]] and paint["materials"] == data["materials"]
+    for (x, y, _), c, row in zip(QUAD, RGBA, rows):
+        assert color_at(res, x, y) == [pytest.approx([v / top for v in row] + ([] if alpha else [1.0]), abs=1e-6)]
+        assert color_at(res, x, y)[0][:3] == pytest.approx(c[:3], abs=1 / 255)
+    assert "work/paint.json" in res["files"]
+
+
+def test_vertex_colors_of_mirrored_node_and_plain_neighbour(prep):
+    d = Doc()
+    m = d.material("m")
+    d.mesh(d.quad(m, {0: UV0}, colors=d.accessor(RGBA)), nodes=({"translation": [9, 0, 0], "scale": [-1, 1, 1]},))
+    d.mesh(d.quad(m, {0: UV0}, dx=20))                       # no colours: stays in uv_source.json alone
+    res, data, _ = prep(d)
+    assert len(data["faces"]) == 4 and len(paint_of(res)["faces"]) == 2 and color_at(res, 20, 0) == []
+    for (x, y, _), c in zip(QUAD, RGBA):
+        assert color_at(res, 9 - x, y) == [pytest.approx(c)]
+
+
+def test_vertex_colors_without_material_or_uv(prep):
+    d = Doc()
+    prim = d.quad(0, {}, colors=d.accessor(RGBA))
+    del prim["material"]
+    d.mesh(prim)
+    res, data, _ = prep(d)
+    paint = paint_of(res)
+    assert data is None and all("uv" not in f for f in paint["faces"])
+    assert paint["materials"] == [{"name": "default", "image": None, "base_color": None, "alpha_mode": "OPAQUE", "alpha_cutoff": 0.5}]
+    assert color_at(res, 1, 1) == [RGBA[2]]
+
+
+@pytest.mark.parametrize("rows", [[(1, 1, 1, 1)] * 4,            # factor 1
+                                  [(0, 0, 0, 1), (0, 0, 0, 0)] * 2])      # shader data: would print everything black
+def test_vertex_colors_that_say_nothing(prep, rows):
+    d = Doc()
+    d.mesh(d.quad(d.material("m"), {0: UV0}, colors=d.accessor(rows)))
+    res, data, _ = prep(d)
+    assert paint_of(res) is None and len(data["faces"]) == 2
+
+
+def test_flat_colour_without_uvs(prep):
+    """Only the material with a colour is listed; the textured one without UVs stays blank."""
+    d = Doc()
+    d.mesh(d.quad(d.material("red", tex=False, color=[1, 0, 0, 1]), {}), d.quad(d.material("bare", tex=False), {}, dx=2),
+           d.quad(d.material("m"), {0: UV0}, dx=4))
+    res, data, _ = prep(d)
+    paint = paint_of(res)
+    assert [paint["materials"][f["material"]]["name"] for f in paint["faces"]] == ["red", "red"] and len(data["faces"]) == 2
+    assert all(set(f) == {"face", "material"} for f in paint["faces"])
+    assert next(m for m in paint["materials"] if m["name"] == "red")["base_color"] == [1, 0, 0, 1]

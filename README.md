@@ -19,7 +19,7 @@ UNFOLD is a workspace for [Claude Code](https://claude.com/claude-code) that rep
 - **Whole parts** (optional): `/unfold <name> --seams parts` cuts many whole, recognisable pieces, like a hand-made pattern, with no long slits and artwork in one piece; matching pieces sit straight and together on the pages. It uses more pieces and pages than the default `auto`, which is best when you want the fewest pieces. A larger `--height` helps.
 - **Correct mountain/valley folds**: mountain folds are dash-dot lines, valley folds are evenly dashed lines, still distinguishable when printed in black and white.
 - **Smart glue flaps**: exactly one flap per seam pair, with automatic side switching, shrinking and angled trimming so flaps do not cover other faces; an edge that is too short gets its flap hidden automatically, with a warning.
-- **Texture printing** (optional, off by default): `/edit-artwork <name> on` prints the model's texture or material colours on the pieces, with bleed past the cut lines. Needs a model with UVs.
+- **Texture printing** (optional, off by default): `/edit-artwork <name> on` prints the model's texture, material colours or vertex colours on the pieces, with bleed past the cut lines. A picture needs a model with UVs; plain colours do not.
 - **Built-in face reduction**: `/prep <name> --decimate N` needs no extra software and keeps UVs and materials.
 - **Local manual edits**: cut or join single edges, flip or hide flaps, lock a page, rotate or move a piece. Each change only affects the pieces involved, and undoing it restores the exact previous result.
 - **Shape-aware page packing**: small pieces nest into the concave parts of larger ones, using as few pages as possible; the result is deterministic (a rerun produces identical bytes).
@@ -105,7 +105,7 @@ UNFOLD/
 │   ├── WORKFLOW.md         each command, reading results, handling errors
 │   ├── ARCHITECTURE.md     architecture, data flow, algorithms
 │   └── CONTRACT.md         contract between the scripts (source of truth)
-├── scripts/                headless Python: mesh_prep, unfold, pack_layout, render_preview, export_print, project, decimate, intersect, artwork
+├── scripts/                headless Python: mesh_prep, unfold, pack_layout, render_preview, export_print, project, decimate, intersect, artwork, bake
 ├── .claude/
 │   ├── commands/           slash commands /new-model … /model-status
 │   ├── agents/             mesh-inspector, unfolder-optimizer, print-qa, assembly-guide
@@ -141,7 +141,7 @@ Script messages, printed text and Claude's replies are in English.
 ## Current limitations
 
 - With `--decimate`, a model whose textured parts have many small UV charts may stop above the target unless `--drop-uv` is given (which loses the texture and colours).
-- With texture printing, faces without UVs stay blank, vertex colours are not printed, textures always repeat (glTF clamp and mirror modes are ignored), and images over 100 megapixels are not used.
+- With texture printing, a face with neither UVs nor any colour stays blank, and images over 400 megapixels are not used. Vertex colours keep one value per corner when `--decimate` reduces the mesh, so fine painted detail is lost.
 - Decimation checks for faces that newly cut through each other and avoids them where it can (`DECIMATE_INTERSECTS` reports the rest), but surfaces that cross exactly along mesh edges are not found.
 
 ## Contributing

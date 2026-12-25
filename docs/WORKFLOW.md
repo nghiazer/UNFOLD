@@ -134,9 +134,9 @@ A locked piece is always respected, even when it causes an `OUT_OF_MARGIN`, `ISL
 
 ### `/edit-artwork <name> <on|off> [--dpi N] [--bleed MM]`
 
-Prints the model's own texture on the pieces. Off by default.
+Prints the model's own texture or colours on the pieces. Off by default.
 
-- It needs a model with UVs, otherwise `NO_UV`. A picture also needs its image file; without one a material prints as its flat colour.
+- A picture needs a model with UVs and its image file; without them a material prints as its flat colour. Vertex colours are printed too. A model with none of these gives `NO_UV`.
 - `--dpi` (72 to 600, default 300): image resolution in the PDF/SVG.
 - `--bleed` (0 to 2 mm, default 1): how far the colours run past cut lines, at most half the gap between pieces. The rest of each glue flap stays blank.
 - The page previews are redrawn if the pages are already packed. Run `/export-pattern` again: a PDF exported earlier does not change by itself.
@@ -208,14 +208,15 @@ An error (`"ok": false`) stops the command and changes nothing. A warning lets y
 | `FLAT_MODEL` | unfold | The model has no height along Z; try `/prep <name> --up y` |
 | `BLENDER_NOT_FOUND`, `BLENDER_FAILED` | prep with the Blender decimator | Leave out `--decimator blender`/`--blender` to use the built-in one |
 | `BAD_DECIMATE` | prep | Check the number and the decimation flags |
-| `NO_UV` | unfold `--seams uv\|material\|parts`, edit-artwork, export | The model has no usable UVs: rerun `/prep`, or use `--seams auto` / turn artwork off. With `--seams parts` it only means stale or invalid UV data: rerun `/prep` |
+| `NO_UV` | unfold `--seams uv\|material\|parts`, edit-artwork, export | The model has no usable UVs (for artwork: nor any colours): rerun `/prep`, or use `--seams auto` / turn artwork off. With `--seams parts` it only means stale or invalid UV data: rerun `/prep` |
 | `BAD_SETTING` | edit-artwork | Use a value within the range in the message |
 | `DECIMATE_LIMITED` (warning) | prep | Stopped above the target; the message says when `--drop-uv` would go further |
 | `DECIMATE_INTERSECTS` (warning) | prep | After the reduction more faces cut through each other than before; look at `work/preview_3d.png` and try a higher `--decimate` target |
+| `COLORS_COARSE` (warning) | prep | The reduced mesh keeps vertex colours only at its corners, so detail in between is lost; use a higher `--decimate` target |
 | `UV_RELEASED` (warning) | prep | UVs of untextured materials were given up; they keep their flat colour |
 | `UV_DROPPED` (warning) | prep | UVs and materials are gone (Blender or `--drop-uv`) |
 | `UV_SET_MISSING` (warning) | prep | The glTF file lacks the UVs its texture needs; those faces print blank. Export the model again with its UVs |
-| `TEXTURE_MISSING` (warning) | prep, edit-artwork, preview, export | The image is missing, unreadable or over 100 megapixels, so the flat colour is printed. Fix it in the source model and create the project again |
+| `TEXTURE_MISSING` (warning) | prep, edit-artwork, preview, export | The image is missing, unreadable or over 400 megapixels, so the flat colour is printed. Fix it in the source model and create the project again |
 | `JOIN_*` | edit-seam | See the table under `/edit-seam`; pick another edge |
 | `ID_NOT_FOUND`, `UNKNOWN_ID` | show, edit-* | The ID does not exist; check the preview again |
 | `UP_AXIS_SUSPECT` (warning) | prep | Type the exact command in the message if the model is lying down |

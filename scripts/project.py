@@ -588,7 +588,7 @@ def _artwork_export_problem(paths: common.ProjectPaths, state: dict) -> str | No
         if not _close(old[2], bleed):
             return f"artwork_bleed_mm: {old[2]} → {bleed}"
         if was.get("source_hash") != art.source_hash(paths):
-            return "the artwork source (UVs or images) changed"
+            return "the artwork source (UVs, colours or images) changed"
     except (UnfoldError, OSError) as err:
         return f"the artwork source cannot be read: {getattr(err, 'message', err)}"
     return None
@@ -1630,7 +1630,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rotate", type=float, metavar="DEG")
     p.add_argument("--move", type=float, nargs=2, metavar=("X", "Y"))
     p.add_argument("--unlock", action="store_true")
-    p = sub.add_parser("artwork", help="print the model's texture on the pattern, or go back to line work only")
+    p = sub.add_parser("artwork", help="print the model's texture or colours on the pattern, or go back to line work only")
     p.add_argument("name")
     p.add_argument("action", choices=["on", "off"])
     p.add_argument("--dpi", type=int, metavar="N", help=f"image resolution in the export ({ARTWORK_DPI[0]} to {ARTWORK_DPI[1]}, default 300)")

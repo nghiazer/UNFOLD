@@ -43,7 +43,7 @@ The boundary between the two layers is a hard rule in `CLAUDE.md`: **Claude neve
 ```mermaid
 flowchart LR
     IN["input/model.*<br/>(read-only)"] --> MP[mesh_prep]
-    MP --> NO["work/normalized.obj<br/>work/mesh_report.json<br/>work/preview_3d.png<br/>work/uv_source.json"]
+    MP --> NO["work/normalized.obj<br/>work/mesh_report.json<br/>work/preview_3d.png<br/>work/uv_source.json · paint.json"]
     NO --> UF[unfold]
     ST["state.json<br/>settings + overrides"] --> UF
     UF --> UJ["work/unfold.json<br/>work/unfold_cache.json"]
@@ -125,7 +125,7 @@ Seam modes (`--seams`): `auto` (default) is the search above. `uv` and `material
 
 ### `artwork.py`: the artwork layer
 
-Off by default. When on, it paints one image per page from `unfold.json`, `layout.json` and `uv_source.json`: each triangle is mapped to its UVs, the colours bleed past cut lines and onto flap bases, and the image lies under the line work, which gets a thin white halo. `render_preview.py` and `export_print.py` both use it; `export_print.py` records what it exported in `work/export.json` so `status` can tell when the pattern is out of date.
+Off by default. When on, it paints one image per page from `unfold.json`, `layout.json`, `uv_source.json` and `paint.json` (colours of faces that UVs do not describe; unfolding never reads it): each triangle is mapped to its UVs or gets its own colours, the colours bleed past cut lines and onto flap bases, and the image lies under the line work, which gets a thin white halo. `render_preview.py` and `export_print.py` both use it; `export_print.py` records what it exported in `work/export.json` so `status` can tell when the pattern is out of date.
 
 ### `project.py`: entry point for edits and lookups
 

@@ -233,7 +233,7 @@ def test_status_shows_the_way_out_when_the_uvs_are_gone(textured):
     code, out = project_cmd("status", p.name)
     s = out["summary"]
     assert code == 0 and s["ready_to_print"] is False, out
-    assert s["next_step"] == f"/edit-artwork {p.name} off" and "uv_source.json is missing" in s["message"], s
+    assert s["next_step"] == f"/edit-artwork {p.name} off" and "work/uv_source.json and work/paint.json are missing" in s["message"], s
     assert [w["reason"] for w in out["warnings"] if w["code"] == "NO_UV"] == ["missing"], out["warnings"]
 
     code, out = project_cmd("artwork", p.name, "off")            # and it works

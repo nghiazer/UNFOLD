@@ -20,7 +20,7 @@ Every change of user intent goes through an `/edit-*` command (i.e. `scripts/pro
 
 | Folder | Role |
 |---|---|
-| `scripts/` | Python: `common.py`, `mesh_prep.py`, `unfold.py`, `pack_layout.py`, `render_preview.py`, `export_print.py`, `project.py`, `decimate.py`, `intersect.py`, `artwork.py`, `sample_meshes.py` |
+| `scripts/` | Python: `common.py`, `mesh_prep.py`, `unfold.py`, `pack_layout.py`, `render_preview.py`, `export_print.py`, `project.py`, `decimate.py`, `intersect.py`, `artwork.py`, `bake.py`, `sample_meshes.py` |
 | `projects/<name>/input/` | original 3D file, read-only |
 | `projects/<name>/state.json` | user intent: `settings` and `overrides`; only scripts write it |
 | `projects/<name>/work/` | intermediate products (`normalized.obj`, `mesh_report.json`, `unfold.json`, `layout.json`, PNGs); regenerable |
@@ -60,7 +60,7 @@ Each script prints exactly one JSON object to stdout (`ok`, `summary`, `warnings
    - `/edit-seam <name> <cut|join|auto> <edge_id>`
    - `/edit-flap <name> <flip|hide|show> <pair_id>`
    - `/edit-layout <name> <island_id> [--page N] [--rotate DEG] [--move X Y]`
-   - `/edit-artwork <name> <on|off> [--dpi N] [--bleed MM]`: print the model's texture (off by default; needs UVs; export again afterwards).
+   - `/edit-artwork <name> <on|off> [--dpi N] [--bleed MM]`: print the model's texture or colours (off by default; a picture needs UVs; export again afterwards).
 5. `/pack <name> [--paper A4|Letter] [--margin 10]`: lay pieces out on pages, look at `work/page_NN.png`.
 6. `/qa <name>`: pre-print check (agent `print-qa`); fix each suggested command, then run QA again.
 7. `/export-pattern <name>`: export PDF/SVG, then agent `assembly-guide` writes `output/assembly_guide.md`.

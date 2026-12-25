@@ -110,6 +110,7 @@ class ProjectPaths:
     state: Path
     normalized: Path
     uv_source: Path
+    paint: Path
     mesh_report: Path
     preview_3d: Path
     unfold: Path
@@ -150,6 +151,7 @@ def _build_paths(name: str, root: Path) -> ProjectPaths:
         state=root / "state.json",
         normalized=work / "normalized.obj",
         uv_source=work / "uv_source.json",
+        paint=work / "paint.json",
         mesh_report=work / "mesh_report.json",
         preview_3d=work / "preview_3d.png",
         unfold=work / "unfold.json",
