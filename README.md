@@ -134,13 +134,15 @@ The scripts run on their own, which is useful for automation or CI:
 
 Change the folder that holds the projects with the environment variable `UNFOLD_PROJECTS_DIR`.
 
+## Language
+
+Script messages, printed text and Claude's replies are in English.
+
 ## Current limitations
 
-- An OBJ file that names two material files on one `mtllib` line gets no materials.
 - With `--decimate`, a model whose textured parts have many small UV charts may stop above the target unless `--drop-uv` is given (which loses the texture and colours).
 - With texture printing, faces without UVs stay blank, vertex colours are not printed, textures always repeat (glTF clamp and mirror modes are ignored), and images over 100 megapixels are not used.
 - Decimation checks for faces that newly cut through each other and avoids them where it can (`DECIMATE_INTERSECTS` reports the rest), but surfaces that cross exactly along mesh edges are not found.
-- Script messages and Claude's replies are in English.
 
 ## Contributing
 

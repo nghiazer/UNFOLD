@@ -253,6 +253,19 @@ def _parse_mtl(path: Path) -> dict[str, dict]:
     return out
 
 
+def _load_mtllib(folder: Path, text: str, root: Path) -> dict[str, dict]:
+    """The materials of the files one ``mtllib`` line names; the first file that defines one wins.
+
+    A file whose real path lies outside the project (``root``) is not read.
+    """
+    defs: dict[str, dict] = {}
+    for path in common.mtllib_files(folder, text):
+        if path.resolve().is_relative_to(root.resolve()):
+            for name, mtl in _parse_mtl(path).items():
+                defs.setdefault(name, mtl)
+    return defs
+
+
 def _load_obj(path: Path, root: Path) -> RawMesh:
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -329,10 +342,8 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
                     mat_names.append(name)
                 cur_mat = mat_index[name]
             elif tag == "mtllib":
-                for fn in s.split(None, 1)[1:]:
-                    cand = path.parent / _clean_ref(fn)
-                    if cand.is_file():
-                        mtl_defs.update(_parse_mtl(cand))
+                for text_ in s.split(None, 1)[1:]:
+                    mtl_defs.update(_load_mtllib(path.parent, text_, root))
         except (ValueError, IndexError) as exc:
             raise _err_unreadable(path, f"line {lineno} is invalid ({exc})") from None
 

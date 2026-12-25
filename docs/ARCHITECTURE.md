@@ -197,4 +197,3 @@ Background knowledge loaded when needed: `mesh-prep`, `unfold-engine` and `pack-
 ## 8. Possible extensions
 
 - Adding a paper size: `common.PAPER_SIZES`, then the contract and tests.
-- Reading several material files named on one OBJ `mtllib` line.
