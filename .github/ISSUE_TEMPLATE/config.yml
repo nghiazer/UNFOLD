@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Getting started
+    url: https://github.com/nghiazer/UNFOLD/blob/main/docs/GETTING_STARTED.md
+    about: Installation and a first project, step by step.
+  - name: Workflow reference
+    url: https://github.com/nghiazer/UNFOLD/blob/main/docs/WORKFLOW.md
+    about: Each command, how to read the results, and common error codes.
+  - name: Report a security vulnerability
+    url: https://github.com/nghiazer/UNFOLD/security/advisories/new
+    about: Report security problems privately, not in a public issue.

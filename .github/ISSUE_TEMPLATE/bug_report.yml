@@ -1,0 +1,79 @@
+name: Bug report
+description: A command fails, or the pattern or printout is wrong
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This tracker is public. Attach a 3D file, texture or preview image only if you have the right to share it. Do not attach models taken from games or commercial products.
+
+        Do not report security problems here. Use [private vulnerability reporting](https://github.com/nghiazer/UNFOLD/security/advisories/new).
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Stage
+      options:
+        - new-model
+        - prep
+        - unfold
+        - edit-*
+        - pack
+        - qa
+        - export-pattern
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command run
+      description: The slash command or script command, with its flags.
+      placeholder: /unfold my_model --height 150
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: JSON output
+      description: The full JSON object the script printed to stdout, or at least `error.code` and `error.message`.
+      render: json
+  - type: textarea
+    id: status
+    attributes:
+      label: Project status
+      description: "Output of `.venv/bin/python scripts/project.py status <name>` (Windows: `.venv/Scripts/python.exe scripts/project.py status <name>`)."
+      render: json
+  - type: input
+    id: model
+    attributes:
+      label: Model format and face count
+      description: Also say where the model comes from, if you cannot attach it.
+      placeholder: GLB with textures, about 1200 faces, made in Blender
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Windows 11, Ubuntu 24.04
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "3.12.4"
+  - type: input
+    id: commit
+    attributes:
+      label: UNFOLD commit
+      description: Output of `git rev-parse --short HEAD`.
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Screenshots, previews or files
+      description: For a problem in the printout, add `work/unfold_preview.png` or `work/page_NN.png`. Attach a 3D file only if you have the right to share it.
