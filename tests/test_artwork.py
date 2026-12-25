@@ -261,7 +261,7 @@ def test_chart_on_the_image_border_does_not_show_the_opposite_side():
     a[..., 3] = 255
     a[:, 3, 0] = 255                               # red at the right border
     tex = artwork._Texture.__new__(artwork._Texture)
-    tex.levels = {0: a[..., :3]}
+    tex.levels, tex.flat, tex.tints = {0: a[..., :3]}, False, False
     Q = np.array([[0.0, 100.0], [100.0, 100.0], [0.0, 0.0]])
     inside = artwork._FaceMap(tex, Q, np.array([[0.0, 0.0], [0.5, 0.0], [0.0, 1.0]]))
     assert inside(np.array([0.5]), np.array([50.0])).tolist() == [[0, 0, 0]]
@@ -438,7 +438,7 @@ def test_gltf_factor_one_keeps_every_value(textured, base):
     image = np.stack([values, values[::-1], values.T], -1)
     Image.fromarray(image).save(p.paths.root / "input-free.png")
     m = {"image": "input-free.png", "base_color": base}
-    assert (artwork._Texture(p.paths, m, ".glb").levels[0] == image).all()
+    assert (artwork.Look([m], ".glb", {}, lambda rel: p.paths.root / rel).texture(0).levels[0] == image).all()
 
 
 def test_gltf_flat_colour_is_converted(textured):
@@ -555,10 +555,12 @@ def test_missing_image_falls_back_to_the_flat_colour(textured, damage, tmp_path)
         assert [(w["material"], w["image"]) for w in found] == [("skin", name)], script
 
 
-@pytest.mark.parametrize("size", [(10001, 10000), (13000, 13000), (20000, 20000)])
-def test_huge_image_is_not_decoded(textured, monkeypatch, recwarn, size):
+@pytest.mark.parametrize("size, limit", [((9000, 9000), 80), ((13000, 13000), 160), ((20001, 20000), None)])
+def test_huge_image_is_not_decoded(textured, monkeypatch, recwarn, size, limit):
     """Below, between and above Pillow's own two limits; only the header of the file says how large it is."""
     p = textured()
+    if limit:
+        monkeypatch.setattr(artwork, "MAX_DECODED_PIXELS", limit * 1_000_000)
     head = struct.pack(">IIBBBBB", *size, 8, 0, 0, 0, 0)
     chunk = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))  # noqa: E731
     (p.paths.input / "skin.png").write_bytes(
@@ -567,7 +569,7 @@ def test_huge_image_is_not_decoded(textured, monkeypatch, recwarn, size):
     limit = Image.MAX_IMAGE_PIXELS
     monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", lambda self: pytest.fail("decoded"))
     source = artwork.Source(p.paths)
-    texture = source.texture(0)
+    texture = source.look.texture(0)
     monkeypatch.undo()
     assert texture.warning["code"] == "TEXTURE_MISSING"
     assert f"{size[0]} x {size[1]} pixels" in texture.warning["message"]
@@ -579,10 +581,77 @@ def test_huge_image_is_not_decoded(textured, monkeypatch, recwarn, size):
 
 def test_largest_image_is_decoded(textured, monkeypatch):
     p = textured(Image.new("RGB", (40, 30), (9, 8, 7)))
-    monkeypatch.setattr(artwork, "MAX_IMAGE_PIXELS", 1200)
-    assert artwork.Source(p.paths).texture(0).warning is None
-    monkeypatch.setattr(artwork, "MAX_IMAGE_PIXELS", 1199)
-    assert artwork.Source(p.paths).texture(0).warning["code"] == "TEXTURE_MISSING"
+    monkeypatch.setattr(artwork, "MAX_DECODED_PIXELS", 1200)
+    assert artwork.Source(p.paths).look.texture(0).warning is None
+    monkeypatch.setattr(artwork, "MAX_DECODED_PIXELS", 1199)
+    assert artwork.Source(p.paths).look.texture(0).warning["code"] == "TEXTURE_MISSING"
+
+
+def look_of(path, fmt=".obj", uv=((0, 0), (1, 0), (0, 1)), colors=None, **values):
+    """A Look with one face; the image is the file ``path``, or None."""
+    m = {"name": "m", "image": path and path.name, "base_color": None, **values}
+    return artwork.Look([m], fmt, {0: (0, uv, colors)}, lambda rel: path)
+
+
+@pytest.mark.parametrize("size, limit, factor", [((60, 40), 600, 2), ((61, 43), 700, 2), ((61, 43), 315, 3), ((200, 7), 90, 5)])
+@pytest.mark.parametrize("kind", ["png", "jpg", "palette", "grey16"])
+def test_big_image_is_reduced_in_place(tmp_path, monkeypatch, kind, size, limit, factor):
+    """Every pixel of the reduced image is the average of its share of the original, also where the factor does not
+    divide the size: with whole blocks a gradient would end up shifted at the far border."""
+    w, h = size
+    x, y = np.arange(w) + 0.5, np.arange(h) + 0.5
+    a = np.stack([np.broadcast_to(x * 255 / w, (h, w)), np.broadcast_to(y[:, None] * 255 / h, (h, w)), np.full((h, w), 90)], -1)
+    f = tmp_path / f"big.{'jpg' if kind == 'jpg' else 'png'}"
+    if kind == "grey16":
+        a[:] = a[..., :1]
+        Image.fromarray(np.round(a[..., 0] * 257).astype(np.uint16)).save(f)
+    elif kind == "palette":
+        a[:] = a[..., :1]
+        im = Image.fromarray(np.round(a[..., 0]).astype(np.uint8))
+        im.putpalette([v for i in range(256) for v in (i, i, i)])
+        im.save(f)
+    else:
+        Image.fromarray(np.round(a).astype(np.uint8)).save(f, **({"quality": 100, "subsampling": 0} if kind == "jpg" else {}))
+    monkeypatch.setattr(artwork, "MAX_IMAGE_PIXELS", limit)
+    texture = look_of(f).texture(0)
+    got = texture.levels[0].astype(float)
+    H, W = got.shape[:2]
+    assert texture.warning is None and (W, H) == (-(-w // factor), -(-h // factor))
+    u, v = (np.arange(W) + 0.5) / W * 255, (np.arange(H) + 0.5) / H * 255
+    # Pillow counts whole pixels, so an average may be off by half of one: for a JPEG, one that is already reduced
+    slack, step = (2.5, 4 if factor > 3 else 2) if kind == "jpg" else (0.75, 1)
+    assert np.abs(got[..., 0] - u).max() <= slack + step * 255 / w / 2
+    if kind in ("png", "jpg"):
+        assert np.abs(got[..., 1] - v[:, None]).max() <= slack + step * 255 / h / 2
+        assert np.abs(got[..., 2] - 90).max() <= slack
+
+
+def test_big_image_in_bands_equals_one_piece(tmp_path, monkeypatch):
+    rng = np.random.default_rng(5)
+    f = tmp_path / "big.png"
+    Image.fromarray(rng.integers(0, 256, (97, 83, 4), dtype=np.uint8), "RGBA").save(f)
+    whole = look_of(f).texture(0).levels[0]
+    monkeypatch.setattr(artwork, "CHUNK", 40)
+    assert np.array_equal(look_of(f).texture(0).levels[0], whole)
+    monkeypatch.setattr(artwork, "MAX_IMAGE_PIXELS", 3000)
+    bands = look_of(f).texture(0).levels[0]
+    monkeypatch.undo()
+    monkeypatch.setattr(artwork, "MAX_IMAGE_PIXELS", 3000)
+    assert bands.shape == (49, 42, 3) and np.array_equal(look_of(f).texture(0).levels[0], bands)
+
+
+def test_alpha_is_settled_before_a_big_image_is_reduced(tmp_path, monkeypatch):
+    """Left half opaque red, right half clear green: the green must not leak in, and OPAQUE must keep it."""
+    a = np.zeros((40, 40, 4), np.uint8)
+    a[:, :20], a[:, 20:] = (255, 0, 0, 255), (0, 255, 0, 0)
+    a[::2, 20:, 3] = 255                                          # every other row of the right half shows
+    f = tmp_path / "big.png"
+    Image.fromarray(a, "RGBA").save(f)
+    monkeypatch.setattr(artwork, "MAX_IMAGE_PIXELS", 400)
+    for mode, right in (("OPAQUE", (0, 255, 0)), ("MASK", (128, 255, 128)), ("BLEND", (128, 255, 128))):
+        got = look_of(f, ".glb", alpha_mode=mode).texture(0).levels[0]
+        assert got.shape == (20, 20, 3) and (got[:, :10] == (255, 0, 0)).all()
+        assert (got[:, 10:] == right).all(), mode
 
 
 def cube_files(folder, kind: str, image: str, buffer: str = "cube.bin") -> None:
@@ -659,6 +728,336 @@ def test_malformed_missing_image(textured):
     with pytest.raises(UnfoldError) as err:
         artwork.check_source(p.paths)
     assert err.value.code == "NO_UV" and err.value.details["reason"] == "invalid"
+
+
+# --------------------------------------------------------------------------
+# Wrap modes
+# --------------------------------------------------------------------------
+
+def texel_index(i: int, size: int, wrap: str) -> int:
+    """The texel shown at position ``i`` of an endless row, written out as the row itself."""
+    if wrap == "clamp":
+        return min(max(i, 0), size - 1)
+    row = list(range(size)) + (list(range(size))[::-1] if wrap == "mirror" else [])
+    return row[i % len(row)]
+
+
+def bilinear(a: np.ndarray, u: float, v: float, wrap) -> np.ndarray:
+    h, w = a.shape[:2]
+    x, y = u * w - 0.5, (1 - v) * h - 0.5
+    i, j = math.floor(x), math.floor(y)
+    out = np.zeros(3)
+    for dj in (0, 1):
+        for di in (0, 1):
+            weight = (x - i if di else 1 - x + i) * (y - j if dj else 1 - y + j)
+            out += weight * a[texel_index(j + dj, h, wrap[1]), texel_index(i + di, w, wrap[0])]
+    return out
+
+
+@pytest.mark.parametrize("wrap", list(itertools.product(artwork.WRAP_MODES, repeat=2)))
+def test_wrap_modes_against_a_reference(tmp_path, wrap):
+    rng = np.random.default_rng(7)
+    a = rng.integers(0, 256, (4, 5, 3), dtype=np.uint8)
+    f = tmp_path / "a.png"
+    Image.fromarray(a).save(f)
+    uv = np.array([(-2.3, -1.7), (3.1, -1.2), (-0.4, 2.6)])
+    look = look_of(f, uv=uv, wrap=list(wrap))
+    bary = rng.dirichlet((1, 1, 1), 400)
+    want = np.array([bilinear(a, *(b @ uv), wrap) for b in bary])
+    assert np.abs(look.colours(0, bary) - want).max() <= 0.51
+    # the same through the sheet, with the face printed large enough that nothing is averaged
+    Q = np.array([(0.0, 900.0), (900.0, 900.0), (0.0, 0.0)])
+    texture, uv2, colors = look.surface(0)
+    x, y = (bary @ Q).T
+    assert np.abs(artwork._FaceMap(texture, Q, uv2, colors)(x, y) - want).max() <= 0.51
+
+
+@pytest.mark.parametrize("wrap", artwork.WRAP_MODES)
+@pytest.mark.parametrize("copy", [0, 1, -1])
+@pytest.mark.parametrize("squeeze", [0.5, 1.0, 9.0, 40.0])
+def test_chart_that_fills_one_copy_keeps_the_opposite_border_out(tmp_path, wrap, copy, squeeze):
+    """u from 0 to 1 in one copy of the image, left half black, right half white: neither the averaged levels nor the
+    bleed just outside the face may mix the two borders. In an odd mirrored copy left and right are swapped, and
+    beside the image ``clamp`` holds the border texel."""
+    n = 64
+    a = np.zeros((n, n, 3), np.uint8)
+    a[:, n // 2:] = 255
+    f = tmp_path / "a.png"
+    Image.fromarray(a).save(f)
+    texture, uv, _ = look_of(f, uv=[(copy, 0), (copy + 1, 0), (copy, 1)], wrap=[wrap, "repeat"]).surface(0)
+    s = n / squeeze                                                 # pixels across the face
+    at = artwork._FaceMap(texture, np.array([(0.0, s), (s, s), (0.0, 0.0)]), uv)
+    left, right = (at(np.array([x]), np.array([s - 0.5]))[0, 0] for x in (-0.4, s + 0.4))
+    want = {"repeat": (0, 255), "mirror": (0, 255) if copy == 0 else (255, 0),
+            "clamp": {0: (0, 255), 1: (255, 255), -1: (0, 0)}[copy]}[wrap]
+    if s > 4:
+        assert (left, right) == want
+    else:                                                          # a face this small averages over most of itself
+        assert abs(int(left) - want[0]) <= 128 and abs(int(right) - want[1]) <= 128
+
+
+@pytest.mark.parametrize("wrap", [["clamp", "clamp"], ["mirror", "clamp"], ["repeat", "mirror"]])
+def test_wrap_on_the_sheet(textured, wrap):
+    scale, shift = 2.0, -0.6
+    p = textured(scale=scale, shift=shift)
+    edit_source(p, material(wrap=wrap))
+    uv = true_uv(p, "obj", scale=scale, shift=shift)
+    im, a = sheet(p, 300), np.asarray(uv_image()).astype(float)
+    n = 0
+    for _, face, P in faces_on(p, p.read_layout()):
+        for b in BARY:
+            u, v = b @ uv[face]
+            want = bilinear(a, u, v, wrap)
+            if np.abs(want - bilinear(a, u + 0.02, v + 0.02, wrap)).max() > 20:      # a jump of a repeated axis
+                continue
+            assert np.abs(pixel(im, b @ P, 300)[:3] - want).max() <= 3.0, (face, u, v)
+            n += 1
+    assert n > 40
+
+
+@pytest.mark.parametrize("wrap", ["clamp", ["clamp"], ["clamp", "tile"], ["clamp", None], [["clamp"], "clamp"], {}])
+def test_malformed_wrap(textured, wrap):
+    p = textured()
+    edit_source(p, material(wrap=wrap))
+    with pytest.raises(UnfoldError) as err:
+        artwork.check_source(p.paths)
+    assert err.value.details["reason"] == "invalid"
+
+
+# --------------------------------------------------------------------------
+# paint.json: flat faces without UVs, vertex colours
+# --------------------------------------------------------------------------
+
+def write_paint(p, materials, faces, source_file="input/model.obj") -> None:
+    common.write_json(p.paths.paint, {
+        "version": 1, "mesh_hash": common.file_hash(p.paths.normalized), "source_file": source_file, "baked": False,
+        "materials": materials, "faces": faces})
+
+
+def test_flat_faces_without_uvs_print_like_flat_faces_with_uvs(patchwork):
+    """The same colours, the same bleed, pixel for pixel, whichever of the two files they come from."""
+    p, _ = patchwork
+    data = common.read_json(p.paths.uv_source)
+    want = np.asarray(sheet(p, 150, 2.0))
+    bare = [{k: v for k, v in r.items() if k != "uv"} for r in data["faces"]]
+    p.paths.uv_source.unlink()
+    write_paint(p, data["materials"], bare)
+    assert np.array_equal(np.asarray(sheet(p, 150, 2.0)), want)
+    # half here, half there; a face in both is printed from paint.json
+    common.write_json(p.paths.uv_source, dict(data, faces=data["faces"][:9], materials=data["materials"][::-1]))
+    write_paint(p, data["materials"], bare[4:] + bare[:4])
+    assert np.array_equal(np.asarray(sheet(p, 150, 2.0)), want)
+    common.write_json(p.paths.uv_source, dict(data, faces=data["faces"][:9]))
+    write_paint(p, data["materials"], bare[9:])
+    assert np.array_equal(np.asarray(sheet(p, 150, 2.0)), want)
+
+
+def test_face_without_uvs_ignores_the_image(textured):
+    p = textured()
+    data = common.read_json(p.paths.uv_source)
+    p.paths.uv_source.unlink()
+    m = dict(data["materials"][0], base_color=[1.0, 0.0, 0.2, 1.0])
+    write_paint(p, [m], [{"face": r["face"], "material": 0} for r in data["faces"]])
+    assert colours_of(sheet(p)) == {(255, 0, 51)}
+    write_paint(p, [dict(m, image="input/gone.png")], [{"face": r["face"], "material": 0} for r in data["faces"]])
+    image, warnings = artwork.page_artwork_report(artwork.Source(p.paths), p.read_unfold(), p.read_layout(), 1, 100, 1.0)
+    assert colours_of(image) == {(255, 0, 51)} and not warnings, "finding the image would change nothing"
+
+
+def test_faces_nobody_lists_stay_blank(patchwork):
+    p, colours = patchwork
+    data = common.read_json(p.paths.uv_source)
+    p.paths.uv_source.unlink()
+    layout = p.read_layout()
+    _, bare, P = faces_on(p, layout)[0]
+    _, white, W = faces_on(p, layout)[1]
+    materials = data["materials"]
+    materials[white]["base_color"] = None                             # listed, but without any colour
+    write_paint(p, materials, [{"face": f, "material": f} for f in colours if f != bare])
+    im = sheet(p, 200, 2.0)
+    for T in (P, W):
+        own = shapely.contains(shapely.Polygon(T).buffer(-0.01), centres(im, 200))
+        assert own.sum() > 100 and not np.asarray(im)[own][:, 3].any()
+
+
+CORNERS = np.array([[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.1, 1.0], [0.2, 0.3, 1.0, 1.0]])
+
+
+def linear_to_srgb(c):
+    c = np.asarray(c, float)
+    return np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.maximum(c, 1e-12) ** (1 / 2.4) - 0.055)
+
+
+def srgb_to_linear(c):
+    c = np.asarray(c, float)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+@pytest.mark.parametrize("fmt", ["glb", "ply"])
+def test_vertex_colours_are_interpolated(textured, fmt):
+    """glTF: a mix of linear values, times base_color, shown in sRGB. Other formats: a mix of the sRGB values, and
+    base_color does not count."""
+    p = textured()
+    faces = [r["face"] for r in common.read_json(p.paths.uv_source)["faces"]]
+    p.paths.uv_source.unlink()
+    base = [0.5, 1.0, 0.8, 1.0]
+    write_paint(p, [{"name": "m", "image": None, "base_color": base}],
+                [{"face": f, "material": 0, "colors": np.roll(CORNERS, f % 3, 0).tolist()} for f in faces],
+                f"input/model.{fmt}")
+    im = sheet(p, 300)
+    n = 0
+    for _, f, P in faces_on(p, p.read_layout()):
+        for b in BARY:
+            at = np.array([int(v) + 0.5 for v in ((b @ P) * 300 / 25.4 * [1, -1] + [0, im.size[1]])])       # its pixel
+            Q = P * 300 / 25.4 * [1, -1] + [0, im.size[1]]
+            w = np.linalg.solve(np.vstack([Q.T, np.ones(3)]), [*at, 1.0])
+            c = (w @ np.roll(CORNERS, f % 3, 0))[:3]
+            want = linear_to_srgb(c * base[:3]) if fmt == "glb" else c
+            got = np.asarray(im)[int(at[1]), int(at[0])]
+            assert np.abs(got[:3] - want * 255).max() <= 0.51 and got[3] == 255
+            n += 1
+    assert n == 60
+
+
+def test_linear_light_middle(tmp_path):
+    """Half way between black and white: 188 in linear light, 128 between sRGB values."""
+    c = [[0, 0, 0, 1], [1, 1, 1, 1], [1, 1, 1, 1]]
+    for fmt, want in ((".glb", 188), (".gltf", 188), (".ply", 128), (".obj", 128)):
+        look = artwork.Look([{"image": None, "base_color": None}], fmt, {3: (0, None, c)}, lambda rel: None)
+        assert look.colours(3, [[0.5, 0.25, 0.25]]).tolist() == [[want] * 3], fmt
+
+
+def test_white_vertex_colours_are_not_blank():
+    look = artwork.Look([{"image": None, "base_color": None}] * 2, ".glb",
+                        {0: (0, None, np.ones((3, 4))), 1: (1, None, None)}, lambda rel: None)
+    assert look.surface(0) is not None and look.surface(1) is None
+
+
+def test_vertex_colours_over_an_image(tmp_path):
+    f = tmp_path / "a.png"
+    Image.new("RGBA", (8, 8), (200, 100, 50, 128)).save(f)
+    c = np.array([[0.5, 1.0, 0.25, 0.5]] * 3)
+    base = [1.0, 0.5, 1.0, 0.9]
+    light = linear_to_srgb(srgb_to_linear(np.array([200, 100, 50]) / 255) * base[:3] * c[0, :3]) * 255
+    alpha = 128 / 255 * 0.9 * 0.5
+    b = [[0.2, 0.3, 0.5]]
+    for values, want in (({}, light), ({"alpha_mode": "BLEND"}, light * alpha + 255 * (1 - alpha)),
+                         ({"alpha_mode": "MASK", "alpha_cutoff": alpha + 0.02}, 255.0),
+                         ({"alpha_mode": "MASK", "alpha_cutoff": alpha - 0.02}, light)):
+        got = look_of(f, ".glb", colors=c, base_color=base, **values).colours(0, b)
+        assert np.abs(got - want).max() <= 1.51, values
+    assert look_of(f, ".ply", colors=c, alpha_mode="OPAQUE").colours(0, b).tolist() == \
+        look_of(f, ".ply").colours(0, b).tolist(), "in other formats the image is what the author sees"
+
+
+@pytest.mark.parametrize("mode", artwork.ALPHA_MODES)
+def test_white_vertex_colours_change_nothing(tmp_path, mode):
+    rng = np.random.default_rng(3)
+    f = tmp_path / "a.png"
+    a = rng.integers(0, 256, (16, 16, 4), dtype=np.uint8)
+    if mode == "MASK":
+        a[..., 3] = 255
+    Image.fromarray(a, "RGBA").save(f)
+    b = rng.dirichlet((1, 1, 1), 300)
+    values = dict(alpha_mode=mode, base_color=[0.5, 0.9, 1.0, 0.8])
+    plain = look_of(f, ".glb", **values)
+    # a hair below one, or the look would leave the factor out by itself
+    tinted = look_of(f, ".glb", colors=np.full((3, 4), 1 - 1e-9), **values)
+    assert tinted.surface(0)[2] is not None
+    for texels in (1.0, 3.0):
+        assert np.abs(plain.colours(0, b, texels).astype(int) - tinted.colours(0, b, texels)).max() <= 2
+
+
+def test_look_and_sheet_agree(textured):
+    p = textured()
+    look, im = artwork.Source(p.paths).look, sheet(p, 300)
+    for _, f, P in faces_on(p, p.read_layout()):
+        Q = P * 300 / 25.4 * [1, -1] + [0, im.size[1]]
+        at = np.floor(BARY @ Q) + 0.5
+        b = np.linalg.solve(np.vstack([Q.T, np.ones(3)]), np.vstack([at.T, np.ones(len(at))])).T
+        shown = np.asarray(im)[at[:, 1].astype(int), at[:, 0].astype(int), :3]
+        assert np.abs(look.colours(f, b).astype(int) - shown).max() <= 1
+    assert (look.colours([99, -1, 0], np.full((3, 3), 1 / 3))[:2] == 255).all(), "blank faces are white"
+
+
+def test_look_averages(tmp_path):
+    f = tmp_path / "a.png"
+    Image.fromarray((np.indices((256, 256)).sum(0) % 2 * 255).astype(np.uint8)).save(f)
+    b = np.random.default_rng(1).dirichlet((2, 2, 2), 500)
+    got = look_of(f).colours(0, b, 8.0)
+    assert np.abs(got.astype(int) - 128).max() <= 2
+    each = look_of(f).colours(0, b, np.where(np.arange(500) % 2, 8.0, 1.0))
+    assert (each[1::2] == got[1::2]).all() and each[::2].std() > 20
+
+
+def test_hash_and_cache_follow_paint(textured):
+    p = textured()
+    switch(p)
+    plain, key = artwork.source_hash(p.paths), key_of(p)
+    data = common.read_json(p.paths.uv_source)
+    write_paint(p, [{"name": "m", "image": None, "base_color": [1, 0, 0, 1]}], [{"face": 0, "material": 0}])
+    assert artwork.source_hash(p.paths) != plain and key_of(p) != key
+    write_paint(p, data["materials"], [])
+    unused = artwork.source_hash(p.paths)
+    write_paint(p, data["materials"], data["faces"])
+    first = artwork.source_hash(p.paths)
+    Image.new("RGB", (4, 4), (1, 2, 3)).save(p.paths.input / "skin.png")
+    assert len({plain, unused, first, artwork.source_hash(p.paths)}) == 4
+    uv_image().save(p.paths.input / "skin.png")
+    p.paths.paint.unlink()
+    assert artwork.source_hash(p.paths) == plain and key_of(p) == key
+
+
+def test_source_hash_without_paint_is_the_documented_one(textured):
+    """Exports recorded before paint.json existed must stay current."""
+    import hashlib
+    p = textured()
+    h = hashlib.sha256(p.paths.uv_source.read_bytes())
+    h.update(json.dumps(["input/skin.png", common.file_hash(p.paths.input / "skin.png")]).encode())
+    assert artwork.source_hash(p.paths) == h.hexdigest()
+
+
+@pytest.mark.parametrize("damage", [
+    "stale", "text", [{"face": 0, "material": 0, "uv": [[0, 0]]}], [{"face": 0, "material": 1}], [{"face": -1, "material": 0}],
+    [{"face": 0}], [{"face": 0, "material": 0, "colors": [[1, 0, 0]] * 3}], [{"face": 0, "material": 0, "colors": "red"}],
+    [{"face": 0, "material": 0, "colors": [[1, 0, 0, math.nan]] * 3}]])
+def test_bad_paint_is_an_error_even_with_good_uvs(textured, damage):
+    p = textured()
+    write_paint(p, [{"name": "m", "image": None, "base_color": None}], damage if isinstance(damage, list) else [])
+    if damage == "stale":
+        common.write_json(p.paths.paint, dict(common.read_json(p.paths.paint), mesh_hash="0" * 64))
+    elif damage == "text":
+        p.paths.paint.write_text("{", encoding="utf-8")
+    with pytest.raises(UnfoldError) as err:
+        artwork.check_source(p.paths)
+    assert err.value.code == "NO_UV"
+    assert err.value.details["reason"] == ("stale" if damage == "stale" else "invalid")
+    assert "work/paint.json" in err.value.message and f"/prep {p.name}" in err.value.message
+    # the other way round: a good paint.json does not hide a bad uv_source.json
+    write_paint(p, [], [])
+    edit_source(p, lambda d: d.update(mesh_hash="0" * 64))
+    with pytest.raises(UnfoldError, match="work/uv_source.json"):
+        artwork.check_source(p.paths)
+
+
+def test_uv_source_still_needs_uvs(textured):
+    p = textured()
+    edit_source(p, lambda d: d["faces"][0].pop("uv"))
+    with pytest.raises(UnfoldError, match="uv_source.json is corrupted"):
+        artwork.check_source(p.paths)
+
+
+def test_paint_alone_is_enough_to_export(textured):
+    p = textured()
+    faces = [r["face"] for r in common.read_json(p.paths.uv_source)["faces"]]
+    p.paths.uv_source.unlink()
+    write_paint(p, [{"name": "m", "image": None, "base_color": [0, 0, 1, 1]}], [{"face": f, "material": 0} for f in faces])
+    switch(p, artwork_dpi=72)
+    res = p.run("render_preview")
+    assert not [w for w in res["warnings"] if w["code"] == "NO_UV"]
+    p.run("export_print")
+    assert common.read_json(p.paths.work / "export.json")["artwork"]["source_hash"] == artwork.source_hash(p.paths)
+    assert b"<image" in p.paths.svg.read_bytes()
 
 
 # --------------------------------------------------------------------------

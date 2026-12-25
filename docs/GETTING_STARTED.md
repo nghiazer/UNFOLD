@@ -125,7 +125,7 @@ Or just say it: "join edge P001", "the flap of P003 covers a face, flip it to th
 
 The default is A4 with a 10 mm margin. Use `--paper Letter` or `--margin 8` if needed. Look at `work/page_01.png`… To move one piece: `/edit-layout nha I3 --page 2`.
 
-If your model has a texture (the sample house does not), `/edit-artwork <name> on` prints it on the pieces.
+If your model has a texture or colours (the sample house does not), `/edit-artwork <name> on` prints them on the pieces.
 
 ### Step 6: check
 

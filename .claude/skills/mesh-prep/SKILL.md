@@ -12,7 +12,7 @@ Command: `.venv/bin/python scripts/mesh_prep.py <name> [--weld-epsilon 1e-5] [--
 - `--decimate N`: reduce to at most N faces. Default `--decimator builtin` (no other software; keeps UVs, materials, borders and topology). `--decimator blender` (implied by `--blender PATH`) drops UVs and materials (`UV_DROPPED`); only it can give `BLENDER_NOT_FOUND`/`BLENDER_FAILED`.
 - `--drop-uv` (built-in only, with `--decimate`): discard UVs and materials first so they cannot limit the reduction. Never add it unasked.
 - `UV_SET_MISSING` (glTF): a material's texture uses a UV set the file does not contain; those faces have no UVs and print blank.
-- Decimation warnings: `DECIMATE_SKIPPED` (already at or below N); `DECIMATE_LIMITED` (stopped above N; the message suggests `--drop-uv` when that would help); `UV_RELEASED` (UVs of materials without an image given up to reach N).
+- Decimation warnings: `DECIMATE_SKIPPED` (already at or below N); `DECIMATE_LIMITED` (stopped above N; the message suggests `--drop-uv` when that would help); `UV_RELEASED` (UVs of materials without an image given up to reach N); `COLORS_COARSE` (vertex colours are kept only at the corners of the reduced mesh).
 - `DECIMATE_INTERSECTS`: the reduction made faces cut through each other that did not before, and could not avoid it within the target (`decimation.intersections_before/after`). Look at `preview_3d.png`; suggest a higher `--decimate` target.
 - The source unit is unknown until `--height` is chosen at `/unfold`, so this report has no mm.
 

@@ -16,8 +16,8 @@ Pipeline (see docs/CONTRACT.md sections 1, 2, 5):
    nested inside another one is kept as a cavity), best guess for open patches;
 4. optional ``--decimate N``, then cleaned again: built in (scripts/decimate.py, keeps UVs
    and materials) or, on request, through Blender in background mode (drops them);
-5. write normalized.obj, uv_source.json (if the input had UVs), mesh_report.json
-   and preview_3d.png.
+5. write normalized.obj, uv_source.json (if the input had UVs), paint.json (vertex colours, flat
+   colours without UVs), mesh_report.json and preview_3d.png.
 
 Never writes into ``input/`` and never touches ``state.json``.
 """
@@ -72,6 +72,7 @@ class RawMesh:
     materials: list = field(default_factory=list)   # {"name", "image", "base_color", "_pil"?}
     has_uv: bool = False
     has_material: bool = False
+    colors: np.ndarray | None = None        # (m, 3, 4) RGBA 0-1 per corner as in the source, NaN = none
     source_up: str = "z"
     notes: list = field(default_factory=list)       # warnings produced while loading
 
@@ -87,6 +88,34 @@ def _err_unreadable(path: Path, why: str) -> UnfoldError:
 def _err_empty(path: Path, why: str) -> UnfoldError:
     return UnfoldError("MESH_EMPTY", f"3D file '{path.name}' is empty or has no faces ({why}).",
                        {"path": str(path), "reason": why})
+
+
+# --------------------------------------------------------------------------
+# Vertex and face colours (contract section 5b)
+# --------------------------------------------------------------------------
+
+def _rgba(values, top: float | None = None) -> np.ndarray:
+    """RGB or RGBA rows as RGBA 0-1.  ``top``: the value that means 1; None = 255 if any value is over 1."""
+    C = np.asarray(values, dtype=np.float64)
+    if top is None:
+        top = 255.0 if (C[np.isfinite(C)] > 1.0).any() else 1.0
+    C = np.clip(C / top, 0.0, 1.0)
+    if C.shape[1] == 3:
+        C = np.column_stack([C, np.full(len(C), np.nan)])
+    C[np.isfinite(C[:, :3]).all(axis=1) & np.isnan(C[:, 3]), 3] = 1.0
+    return C
+
+
+def _real_colors(C: np.ndarray, multiply: bool = False) -> np.ndarray | None:
+    """``C`` unless no face has colours or all of them are opaque white, as exporters like to write.
+
+    ``multiply``: the colours are factors (glTF).  If all of them are black, they are data for some
+    game's shader and not a picture: they would only print the whole model black.
+    """
+    given = C[np.isfinite(C).all(axis=(1, 2))]
+    if (given == 1.0).all() or (multiply and not given[..., :3].any()):
+        return None
+    return C
 
 
 # --------------------------------------------------------------------------
@@ -189,7 +218,18 @@ def _shown_name(ref: str) -> str:
 
 def _map_name(text: str) -> str:
     """File name of a ``map_*`` statement without its options; it may contain spaces."""
+    return _split_map(text)[0]
+
+
+def _map_wrap(text: str) -> list[str] | None:
+    """``wrap`` of a ``map_*`` statement: both axes clamp with ``-clamp on``, None = repeat."""
+    return ["clamp", "clamp"] if _split_map(text)[1].get("-clamp", "").lower() == "on" else None
+
+
+def _split_map(text: str) -> tuple[str, dict[str, str]]:
+    """(file name, option -> its first value) of a ``map_*`` statement."""
     rest = text.strip()
+    options: dict[str, str] = {}
     while rest.startswith("-"):
         opt, _, tail = rest.partition(" ")
         count = _MAP_OPTIONS.get(opt.lower())
@@ -200,13 +240,15 @@ def _map_name(text: str) -> str:
             word, _, tail = rest.partition(" ")
             if not tail.strip():
                 break
+            if not k:
+                options[opt.lower()] = word
             if count > 1 and k:              # -mm, -o, -s, -t: the later numbers are optional
                 try:
                     float(word)
                 except ValueError:
                     break
             rest = tail.strip()
-    return _clean_ref(rest)
+    return _clean_ref(rest), options
 
 
 def _find_map(folder: Path, text: str) -> Path | None:
@@ -253,6 +295,15 @@ def _parse_mtl(path: Path) -> dict[str, dict]:
     return out
 
 
+def _obj_color(words: list[str]) -> tuple[float, float, float] | None:
+    """The colour after the position of a ``v`` line; None if it is something else."""
+    try:
+        r, g, b = (float(w) for w in words)
+    except ValueError:
+        return None
+    return (r, g, b) if math.isfinite(r + g + b) else None
+
+
 def _load_mtllib(folder: Path, text: str, root: Path) -> dict[str, dict]:
     """The materials of the files one ``mtllib`` line names; the first file that defines one wins.
 
@@ -277,6 +328,7 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
 
     verts: list[tuple[float, float, float]] = []
     uvs: list[tuple[float, float]] = []
+    vert_rgb: dict[int, tuple[float, float, float]] = {}
     tri_v: list[tuple[int, int, int]] = []
     tri_t: list[tuple[int, int, int]] = []
     tri_m: list[int] = []
@@ -297,6 +349,10 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
         try:
             if tag == "v":
                 verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
+                if len(parts) == 7:              # x y z r g b; four numbers are x y z w
+                    rgb = _obj_color(parts[4:])
+                    if rgb is not None:
+                        vert_rgb[len(verts) - 1] = rgb
             elif tag == "vt":
                 uvs.append((float(parts[1]), float(parts[2]) if len(parts) > 2 else 0.0))
             elif tag == "f":
@@ -372,16 +428,24 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
         uv_arr[ok] = U[T[ok]]
         has_uv = bool(ok.any())
 
+    colors = None
+    if vert_rgb:
+        C = np.full((len(V), 3), np.nan)
+        C[list(vert_rgb)] = list(vert_rgb.values())
+        colors = _real_colors(_rgba(C)[F])
+
     materials: list[dict] = []
     for name in mat_names:
         d = mtl_defs.get(name)
         image = None
         color = None
         missing = None
+        wrap = None
         if d:
             if d["kd"] is not None:
                 color = [float(d["kd"][0]), float(d["kd"][1]), float(d["kd"][2]), float(d["d"])]
             if d["map"]:
+                wrap = _map_wrap(d["map"])
                 cand = _find_map(path.parent, d["map"])
                 if cand is not None:
                     try:
@@ -390,10 +454,10 @@ def _load_obj(path: Path, root: Path) -> RawMesh:
                         image = None         # outside the project: never copied, never read
                 if image is None:
                     missing = _shown_name(_map_name(d["map"]))
-        materials.append({"name": name, "image": image, "base_color": color, "_missing": missing})
+        materials.append({"name": name, "image": image, "base_color": color, "_missing": missing, "_wrap": wrap})
     return RawMesh(
         V, F, uv_arr, np.array(tri_m, dtype=np.int64), materials,
-        has_uv=has_uv, has_material=saw_usemtl, source_up="z", notes=notes,
+        has_uv=has_uv, has_material=saw_usemtl, colors=colors, source_up="z", notes=notes,
     )
 
 
@@ -434,6 +498,79 @@ def _trimesh_visual(geom, faces):
     if uv is not None and len(uv) == len(geom.vertices):
         corners = np.asarray(uv, dtype=np.float64)[faces]
     return corners, info
+
+
+# -- Colours of PLY and OFF files ----------------------------------------------
+#
+# trimesh rounds PLY colours to 8 bits, loses them next to UVs and never reads those of OFF files.  So
+# they are taken from the raw data, and the faces are triangulated the way trimesh does it to match.
+
+def _ply_colors(element: dict) -> np.ndarray | None:
+    data, props = element["data"], element["properties"]
+    for prefix in ("", "diffuse_"):
+        keys = [prefix + k for k in ("red", "green", "blue", "alpha")]
+        if all(k in props for k in keys[:3]):
+            cols = [np.asarray(data[k]).reshape(-1) for k in keys if k in props]
+            kind = cols[0].dtype
+            return _rgba(np.column_stack(cols), float(np.iinfo(kind).max) if kind.kind == "u" else None)
+    return None
+
+
+def _read_ply(geom) -> tuple | None:
+    """(vertices, polygons, vertex colours, face colours) of a PLY file as trimesh parsed it."""
+    raw = geom.metadata["_ply_raw"]
+    vertex, face = raw["vertex"], raw["face"]
+    vc, fc = _ply_colors(vertex), _ply_colors(face)
+    if vc is None and fc is None:
+        return None
+    key = next(k for k in ("vertex_index", "vertex_indices", *face["properties"]) if k in face["properties"])
+    polys = face["data"][key]
+    if getattr(polys, "dtype", None) is not None and polys.dtype.names:
+        polys = polys["f1"]                       # binary: (count, indices)
+    return np.column_stack([vertex["data"][k] for k in "xyz"]), polys, vc, fc
+
+
+def _read_off(path: Path) -> tuple | None:
+    """The same for an OFF file: ``x y z [normal] [r g b [a]]``, then ``n i1 .. in [r g b [a]]``."""
+    text = re.sub(r"#[^\n]*", "", path.read_text(encoding="utf-8", errors="replace"))
+    kind, body = re.search(r"([A-Za-z0-9]*?)OFF(.*)", text, re.DOTALL).groups()
+    lines = [ln.split() for ln in body.splitlines() if ln.strip()]
+    nv, nf = int(lines[0][0]), int(lines[0][1])
+    rows, faces = lines[1:nv + 1], lines[nv + 1:nv + nf + 1]
+    skip = 6 if "N" in kind else 3
+    polys = [[int(i) for i in r[1:int(r[0]) + 1]] for r in faces]
+
+    def colors(tails):
+        if not any(len(t) in (3, 4) for t in tails):          # one number is an index into a colour table
+            return None
+        return _rgba([[*map(float, t), np.nan][:4] if len(t) in (3, 4) else [np.nan] * 4 for t in tails])
+    return np.array([r[:3] for r in rows], dtype=np.float64), polys, colors([r[skip:] for r in rows]), \
+        colors([r[int(r[0]) + 1:] for r in faces])
+
+
+def _file_colors(trimesh, path: Path, ext: str, geom, faces: np.ndarray) -> np.ndarray | None:
+    """Colours per face corner of a PLY or OFF file; vertex colours win over face colours."""
+    if ext not in (".ply", ".off"):
+        return None
+    try:
+        got = _read_ply(geom) if ext == ".ply" else _read_off(path)
+        if got is None:
+            return None
+        points, polys, vert, face = got
+        if vert is None and face is None:
+            return None
+        count = np.array([len(p) for p in polys], dtype=np.int64)
+        ends = np.cumsum(count)
+        # corners of the polygons numbered 0, 1, 2 .. go through the same triangulation as the vertices
+        corner = trimesh.geometry.triangulate_quads([list(range(e - n, e)) for e, n in zip(ends.tolist(), count.tolist())])
+        vertex_of = np.concatenate([np.asarray(p, dtype=np.int64) for p in polys])[corner]
+        if not np.array_equal(points[vertex_of], np.asarray(geom.vertices)[faces]):
+            return None                  # not the same triangles after all
+        if vert is not None:
+            return vert[vertex_of]
+        return np.repeat(face[np.repeat(np.arange(len(count)), count)[corner[:, 0]]][:, None], 3, axis=1)
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, StopIteration):
+        return None                      # colours are optional
 
 
 # -- glTF data that trimesh drops -------------------------------------------
@@ -499,6 +636,19 @@ def _gltf_resolver(trimesh, path: Path):
     return Resolver(str(path))
 
 
+_GLTF_WRAP = {33071: "clamp", 33648: "mirror"}         # anything else repeats
+
+
+def _gltf_wrap(doc: dict, tex: dict) -> list[str] | None:
+    """``wrap`` of a texture reference from its sampler, None if both axes repeat."""
+    try:
+        sampler = doc["samplers"][doc["textures"][tex["index"]]["sampler"]]
+        wrap = [_GLTF_WRAP.get(sampler.get(key), "repeat") for key in ("wrapS", "wrapT")]
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None                  # no sampler, or a malformed texture
+    return None if wrap == ["repeat", "repeat"] else wrap
+
+
 def _gltf_material(doc: dict, prim: dict, folder: Path) -> dict | None:
     """What the material of a primitive says about its base colour (None = no material)."""
     index = prim.get("material")
@@ -512,6 +662,7 @@ def _gltf_material(doc: dict, prim: dict, folder: Path) -> dict | None:
         tex, factor = gloss.get("diffuseTexture"), None
     out = {
         "textured": tex is not None, "texcoord": 0, "transform": None, "missing": None, "base_color": None,
+        "wrap": None if tex is None else _gltf_wrap(doc, tex),
         "alpha_mode": mat.get("alphaMode") if mat.get("alphaMode") in ("MASK", "BLEND") else "OPAQUE",
         "alpha_cutoff": float(mat.get("alphaCutoff", 0.5)),
     }
@@ -537,9 +688,10 @@ def _gltf_material(doc: dict, prim: dict, folder: Path) -> dict | None:
 
 
 def _gltf_primitives(doc: dict, folder: Path) -> dict[str, dict]:
-    """Tag -> {"material": see _gltf_material, "uv": accessor of the UV set in use or None}.
+    """Tag -> {"material": see _gltf_material, "uv": accessor of the UV set in use or None, "color": that
+    of COLOR_0 or None}.
 
-    Also adds the tag attributes to ``doc``.
+    Also adds the tag attributes to ``doc``; the one of the colours is the tag + "_COLOR".
     """
     out: dict[str, dict] = {}
     for i, mesh in enumerate(doc.get("meshes", [])):
@@ -551,6 +703,10 @@ def _gltf_primitives(doc: dict, folder: Path) -> dict[str, dict]:
             uv = attributes.get(f"TEXCOORD_{mat['texcoord'] if mat else 0}")
             out[f"{_GLTF_TAG}{i}_{k}"] = {"material": mat, "uv": None if uv is None else doc["accessors"][uv]}
             prim["attributes"] = {**attributes, f"{_GLTF_TAG}{i}_{k}": attributes["POSITION"] if uv is None else uv}
+            color = attributes.get("COLOR_0")
+            out[f"{_GLTF_TAG}{i}_{k}"]["color"] = None if color is None else doc["accessors"][color]
+            if color is not None:
+                prim["attributes"][f"{_GLTF_TAG}{i}_{k}_COLOR"] = color
     return out
 
 
@@ -583,6 +739,18 @@ def _gltf_uv(raw: np.ndarray, accessor: dict, transform: tuple | None) -> np.nda
     return np.stack([u, 1.0 - v], axis=1)
 
 
+def _gltf_colors(geom, tag: str | None, prims: dict) -> np.ndarray | None:
+    """COLOR_0 per vertex as RGBA 0-1, linear as in the file."""
+    accessor = prims[tag]["color"] if tag else None
+    raw = geom.vertex_attributes.get(f"{tag}_COLOR") if accessor else None
+    if raw is None or "sparse" in accessor or len(raw) != len(geom.vertices):      # trimesh ignores sparse data
+        return None
+    raw = np.asarray(raw).reshape(len(raw), -1)
+    if raw.shape[1] not in (3, 4):
+        return None
+    return _rgba(raw, {5121: 255.0, 5123: 65535.0}.get(accessor.get("componentType"), 1.0))
+
+
 def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
     trimesh = _import_trimesh()
     is_gltf = ext in (".glb", ".gltf")
@@ -611,6 +779,7 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
         raise _err_unreadable(path, f"cannot traverse the scene: {type(exc).__name__}: {exc}") from None
 
     Vs, Fs, UVs, Ms = [], [], [], []
+    Cs = []
     materials: list[dict] = []
     has_uv = False
     has_mat = False
@@ -628,7 +797,7 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
         tag = next((k for k in geom.vertex_attributes if k in prims), None) if prims else None
         gmat = prims[tag]["material"] if tag else None
         if gmat is not None and minfo is not None:
-            minfo.update(alpha_mode=gmat["alpha_mode"], alpha_cutoff=gmat["alpha_cutoff"])
+            minfo.update(alpha_mode=gmat["alpha_mode"], alpha_cutoff=gmat["alpha_cutoff"], _wrap=gmat["wrap"])
             if gmat["base_color"] is not None:
                 minfo["base_color"] = gmat["base_color"]
             if minfo["_pil"] is None:
@@ -642,11 +811,18 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
             elif (gmat["texcoord"] or gmat["transform"] or accessor.get("componentType") != 5126) \
                     and len(raw_uv) == len(verts):       # otherwise trimesh read exactly this
                 uv = _gltf_uv(raw_uv, accessor, gmat["transform"])[faces]
+        if is_gltf:
+            colors = _gltf_colors(geom, tag, prims)
+            colors = None if colors is None else colors[faces]
+        else:
+            colors = _file_colors(trimesh, path, ext, geom, faces)
         verts = verts @ T[:3, :3].T + T[:3, 3]
         if np.linalg.det(T[:3, :3]) < 0:        # mirrored node: winding flips
             faces = faces[:, [0, 2, 1]]
             if uv is not None:
                 uv = uv[:, [0, 2, 1], :]
+            if colors is not None:
+                colors = colors[:, [0, 2, 1], :]
             mirrored += 1
         mi = -1
         if minfo is not None:
@@ -659,6 +835,7 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
         Fs.append(faces + base)
         UVs.append(uv if uv is not None else np.full((len(faces), 3, 2), np.nan))
         Ms.append(np.full(len(faces), mi, dtype=np.int64))
+        Cs.append(colors if colors is not None else np.full((len(faces), 3, 4), np.nan))
         base += len(verts)
     if not Fs:
         raise _err_empty(path, "no triangle mesh")
@@ -676,7 +853,7 @@ def _load_trimesh_scene(path: Path, ext: str) -> RawMesh:
     up = "y" if is_gltf else "z"
     return RawMesh(
         V, F, np.concatenate(UVs) if has_uv else None, np.concatenate(Ms), materials,
-        has_uv=has_uv, has_material=has_mat, source_up=up, notes=notes,
+        has_uv=has_uv, has_material=has_mat, colors=_real_colors(np.concatenate(Cs), is_gltf), source_up=up, notes=notes,
     )
 
 
@@ -783,7 +960,10 @@ def _find_tjunctions(V: np.ndarray, F: np.ndarray, eps: float) -> dict[tuple[int
 
 
 def _split_tjunctions(V, F, UV, MAT, eps):
-    """Split boundary edges at vertices lying inside them. Returns (F, UV, MAT, n_vertices, n_edges)."""
+    """Split boundary edges at vertices lying inside them. Returns (F, UV, MAT, n_vertices, n_edges).
+
+    ``UV`` may hold more values per corner than u and v (see ``_clean``).
+    """
     tmap = _find_tjunctions(V, F, eps)
     if not tmap:
         return F, UV, MAT, 0, 0
@@ -981,14 +1161,20 @@ class Cleaned:
     MAT: np.ndarray
     fixes: dict
     info: dict
+    COL: np.ndarray | None = None
 
 
-def _clean(V, F, UV, MAT, eps_rel: float, keep_winding: bool = False) -> Cleaned:
+def _clean(V, F, UV, MAT, eps_rel: float, keep_winding: bool = False, COL=None) -> Cleaned:
     """Weld, drop degenerate/duplicate faces, split T-junctions, fix winding. Pure and deterministic.
+
+    ``COL`` (m, 3, 4): colours per corner or None; they take the same way as the UVs.
 
     ``keep_winding``: the faces are already oriented (they come from an earlier cleaning), so only
     report on the winding.  The best guess for an open patch can tip over when the patch gets coarser.
     """
+    uv_width = 0 if UV is None else UV.shape[2]
+    if COL is not None:                  # one array of corner values through all the steps below
+        UV = COL if UV is None else np.concatenate([UV, COL], axis=2)
     used = np.unique(F)
     pts = V[used]
     diag = float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0)))
@@ -1049,7 +1235,10 @@ def _clean(V, F, UV, MAT, eps_rel: float, keep_winding: bool = False) -> Cleaned
     }
     info = dict(oinfo)
     info.update({"diag": diag, "eps_abs": eps, "t_junction_edges": tj_edges})
-    return Cleaned(V[used2], newidx[F5], UV5, MAT4, fixes, info)
+    COL5 = None
+    if COL is not None:
+        UV5, COL5 = UV5[..., :uv_width] if uv_width else None, UV5[..., uv_width:]
+    return Cleaned(V[used2], newidx[F5], UV5, MAT4, fixes, info, COL5)
 
 
 # ==========================================================================
@@ -1472,19 +1661,12 @@ def _uv_released_warning(raw: RawMesh, mat_idx: np.ndarray, flat: list[int], fac
     return warn("UV_RELEASED", msg, faces=faces, materials=names)
 
 
-def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_rel: str) -> list[dict] | None:
-    """Write work/uv_source.json (and extract embedded images); returns the TEXTURE_MISSING warnings.
+def _material_entries(paths, raw: RawMesh, used: set) -> tuple[list[dict], list[dict]]:
+    """(``materials`` of uv_source.json and paint.json, TEXTURE_MISSING warnings); extracts embedded images.
 
-    None if there are no UVs and so nothing was written.  Only materials of faces with UVs count as
-    used: without UVs a texture cannot be printed, whether its file is there or not.
+    ``used``: materials of faces with UVs.  Only for them a lost image matters: without UVs a texture
+    cannot be printed, whether its file is there or not.
     """
-    UV = cl.UV
-    if UV is None:
-        return None
-    ok = np.isfinite(UV).all(axis=(1, 2))
-    if not ok.any():
-        return None
-    used = set(cl.MAT[ok].tolist())
     lost: list[dict] = []
     mats = []
     for k, mat in enumerate(raw.materials):
@@ -1501,6 +1683,8 @@ def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_re
                 entry["image"] = None
         if "alpha_mode" in mat:
             entry.update(alpha_mode=mat["alpha_mode"], alpha_cutoff=mat["alpha_cutoff"])
+        if mat.get("_wrap"):
+            entry["wrap"] = mat["_wrap"]
         gone = mat.get("_missing")
         if gone and k in used and entry["image"] is None:
             entry["missing_image"] = gone
@@ -1510,20 +1694,137 @@ def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_re
             if one not in lost:              # primitives that share a material have an entry each
                 lost.append(one)
         mats.append(entry)
-    mat_idx = cl.MAT.copy()
-    if (mat_idx[ok] < 0).any():
+    return mats, lost
+
+
+def _name_default(mats: list[dict], rows: list[dict], source_rel: str) -> None:
+    """Give the faces without a material (-1) a colourless one at the end of ``mats``."""
+    if any(r["material"] < 0 for r in rows):
         mats.append({"name": "default", "image": None, "base_color": None})
-        if source_rel.lower().endswith((".glb", ".gltf")):
+        if _is_gltf(source_rel):
             mats[-1].update(alpha_mode="OPAQUE", alpha_cutoff=0.5)
-        mat_idx[mat_idx < 0] = len(mats) - 1
-    faces = [
-        {"face": int(i), "material": int(mat_idx[i]), "uv": UV[i].tolist()}
-        for i in np.nonzero(ok)[0].tolist()
-    ]
+        for r in rows:
+            if r["material"] < 0:
+                r["material"] = len(mats) - 1
+
+
+def _is_gltf(source_rel: str) -> bool:
+    return source_rel.lower().endswith((".glb", ".gltf"))
+
+
+def _uv_mask(cl: Cleaned) -> np.ndarray:
+    """Which faces have UVs."""
+    return np.zeros(len(cl.F), dtype=bool) if cl.UV is None else np.isfinite(cl.UV).all(axis=(1, 2))
+
+
+def _uv_rows(cl: Cleaned) -> list[dict]:
+    """``faces`` of uv_source.json."""
+    return [{"face": i, "material": int(cl.MAT[i]), "uv": cl.UV[i].tolist()} for i in np.nonzero(_uv_mask(cl))[0].tolist()]
+
+
+def _write_uv_source(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_rel: str) -> list[dict] | None:
+    """Write work/uv_source.json (and extract embedded images); returns the TEXTURE_MISSING warnings.
+
+    None if there are no UVs and so nothing was written.
+    """
+    rows = _uv_rows(cl)
+    if not rows:
+        return None
+    mats, lost = _material_entries(paths, raw, {r["material"] for r in rows})
+    _name_default(mats, rows, source_rel)
     common.write_json(paths.uv_source, {
-        "version": 1, "mesh_hash": mesh_hash, "source_file": source_rel, "materials": mats, "faces": faces,
+        "version": 1, "mesh_hash": mesh_hash, "source_file": source_rel, "materials": mats, "faces": rows,
     })
     return lost
+
+
+# --------------------------------------------------------------------------
+# paint.json (contract section 5b)
+# --------------------------------------------------------------------------
+
+CORNER_INSET = 1e-3           # colours are looked up this far from a corner towards the middle of its face
+
+
+def _hide_colors(raw: RawMesh, source_rel: str) -> None:
+    """Outside glTF an image hides the colours of the mesh, because there it is what the author sees."""
+    if raw.colors is None or _is_gltf(source_rel):
+        return
+    raw.colors[~np.isin(raw.material, [-1, *_flat_materials(raw)])] = np.nan
+    if not np.isfinite(raw.colors).all(axis=(1, 2)).any():
+        raw.colors = None
+
+
+def _colored(cl: Cleaned) -> np.ndarray:
+    """Which faces have vertex or face colours."""
+    return np.zeros(len(cl.F), dtype=bool) if cl.COL is None else np.isfinite(cl.COL).all(axis=(1, 2))
+
+
+def _paint_rows(raw: RawMesh, cl: Cleaned) -> list[dict]:
+    """``faces`` of paint.json: flat colours without UVs, and vertex or face colours."""
+    has_uv = _uv_mask(cl)
+    tinted = [k for k, mat in enumerate(raw.materials) if mat.get("base_color") is not None]
+    flat = ~has_uv & np.isin(cl.MAT, tinted)
+    colored = _colored(cl)
+    rows = []
+    for i in np.nonzero(flat | colored)[0].tolist():
+        row = {"face": i, "material": int(cl.MAT[i])}
+        if has_uv[i]:
+            row["uv"] = cl.UV[i].tolist()
+        if colored[i]:
+            row["colors"] = cl.COL[i].tolist()
+        rows.append(row)
+    return rows
+
+
+def _write_paint(paths, raw: RawMesh, cl: Cleaned, mesh_hash: str, source_rel: str) -> bool:
+    """Write work/paint.json if a face needs it, else delete the one of an earlier run."""
+    rows = _paint_rows(raw, cl)
+    if not rows:
+        paths.paint.unlink(missing_ok=True)
+        return False
+    mats, _ = _material_entries(paths, raw, set(cl.MAT[_uv_mask(cl)].tolist()))
+    _name_default(mats, rows, source_rel)
+    _write_paint_json(paths, mesh_hash, source_rel, mats, rows)
+    return True
+
+
+def _write_paint_json(paths, mesh_hash: str, source_rel: str, mats: list[dict], rows: list[dict]) -> None:
+    common.write_json(paths.paint, {
+        "version": 1, "mesh_hash": mesh_hash, "source_file": source_rel, "baked": False, "materials": mats, "faces": rows,
+    })
+
+
+def _transfer_colors(old: Cleaned, new: Cleaned) -> np.ndarray | None:
+    """Colours of ``old`` for every corner of the reduced mesh ``new``, from the closest point of the old surface.
+
+    The point is taken slightly inside the new face: exactly on a corner, faces of different colours
+    meet and any of them is as close as the right one.
+    """
+    if old.COL is None:
+        return None
+    from bake import closest  # noqa: PLC0415
+
+    P = new.V[new.F]
+    n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
+    points = P + CORNER_INSET * (P.mean(axis=1, keepdims=True) - P)
+    face, bary = closest(old.V, old.F, points.reshape(-1, 3), np.repeat(n, 3, axis=0),
+                         allowed=lambda point, f: old.MAT[f] == new.MAT[point // 3])
+    C = np.clip(np.einsum("nk,nkc->nc", bary, old.COL[face]), 0.0, 1.0)
+    C[face < 0] = np.nan                 # no face of that material
+    return C.reshape(-1, 3, 4)
+
+
+def _coarse_warnings(old: Cleaned, cl: Cleaned, hint: str = "") -> list[dict]:
+    """[COLORS_COARSE] if the reduced mesh ``cl`` has colours, which are now one per corner.
+
+    Not if all of ``old`` has one single colour: then nothing is lost.
+    """
+    count = int(_colored(cl).sum())
+    if not count or (_colored(old).all() and (np.ptp(old.COL.reshape(-1, 4), axis=0) == 0).all()):
+        return []
+    return [warn("COLORS_COARSE", f"The vertex or face colours were carried over to the corners of the {count} coloured faces of the "
+                 "reduced mesh; detail between the corners is lost." + hint, faces=count)]
 
 
 # --------------------------------------------------------------------------
@@ -1588,9 +1889,10 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
     source_rel = paths.rel(src)
     raw = _load_mesh(src, paths.root, up)
     warnings: list[dict] = list(raw.notes)
+    _hide_colors(raw, source_rel)
 
     MAT = raw.material if raw.material is not None else np.full(len(raw.faces), -1, dtype=np.int64)
-    cl = _clean(raw.vertices, raw.faces, raw.uv, MAT, eps_rel)
+    cl = _clean(raw.vertices, raw.faces, raw.uv, MAT, eps_rel, COL=raw.colors)
     fixes = dict(cl.fixes)
     oinfo = cl.info
 
@@ -1610,7 +1912,7 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
             if method == "blender":
                 V2, F2, binfo = _blender_decimate(cl.V, cl.F, decimate, exe)
                 UV2, MAT2 = None, np.full(len(F2), -1, dtype=np.int64)
-                uv_dropped = raw.has_uv
+                uv_dropped = raw.has_uv or bool(_paint_rows(raw, cl))
             else:
                 from decimate import decimate as builtin_decimate  # noqa: PLC0415
 
@@ -1618,7 +1920,7 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
                 min_height = max(4 * eps_rel, 1e-9)
                 if drop_uv:
                     V2, F2, UV2, MAT2, _ = builtin_decimate(cl.V, cl.F, None, None, decimate, min_height=min_height)
-                    uv_dropped = raw.has_uv or raw.has_material
+                    uv_dropped = raw.has_uv or raw.has_material or raw.colors is not None
                 else:
                     flat = _flat_materials(raw)
                     V2, F2, UV2, MAT2, dinfo = builtin_decimate(cl.V, cl.F, cl.UV, cl.MAT, decimate, flat,
@@ -1636,6 +1938,9 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
             oinfo = cl2.info
             if released:                  # the second cleaning may have changed the count
                 released = int(np.isin(cl.MAT, [-1, *flat]).sum())
+            if not uv_dropped:
+                cl.COL = _transfer_colors(before_mesh, cl)
+                warnings += _coarse_warnings(before_mesh, cl)
             crossings, notes = _compare_intersections(before_mesh, cl)
             warnings += notes
             decimation = {"method": method, "target": decimate, "faces_before": before, "faces_after": int(len(cl.F)),
@@ -1645,8 +1950,9 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
             if released:
                 warnings.append(_uv_released_warning(raw, cl.MAT, flat, released))
             if uv_dropped:
-                warnings.append(warn("UV_DROPPED", "UV/materials dropped as requested with --drop-uv." if drop_uv else
-                                     "UV/materials dropped because Blender decimation changed the mesh."))
+                what = "UV/materials" if raw.colors is None else "UV/materials/vertex colours"
+                warnings.append(warn("UV_DROPPED", f"{what} dropped as requested with --drop-uv." if drop_uv else
+                                     f"{what} dropped because Blender decimation changed the mesh."))
             if method == "builtin" and len(cl.F) > decimate:
                 hint = ""
                 if lower is not None:
@@ -1730,6 +2036,8 @@ def run(name, weld_epsilon=None, up=None, decimate=None, blender=None, decimator
         files.append(paths.rel(paths.uv_source))
     elif paths.uv_source.exists():
         paths.uv_source.unlink()       # stale from an earlier run
+    if _write_paint(paths, raw, cl, mesh_hash, source_rel):
+        files.append(paths.rel(paths.paint))
 
     vmin, vmax = V.min(axis=0), V.max(axis=0)
     report = {

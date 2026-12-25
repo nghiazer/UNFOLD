@@ -1,8 +1,9 @@
 """The model's own texture, laid out on the sheets (contract section 8a).
 
 ``page_artwork`` rasterises one image per sheet. All geometry comes from ``unfold.json`` and
-``layout.json``; UVs, materials and image paths come from ``work/uv_source.json``. This is a library:
-``render_preview.py`` and ``export_print.py`` put the image under the line work.
+``layout.json``; UVs, materials, vertex colours and image paths come from ``work/uv_source.json`` and
+``work/paint.json``. This is a library: ``render_preview.py`` and ``export_print.py`` put the image under the line
+work. ``Look`` is the one implementation of the colour rules.
 
 How a sheet is painted:
 1. Every pixel whose centre lies in a face gets that face's colour, through the affine map from the sheet
@@ -31,12 +32,15 @@ DEFAULT_BLEED_MM = 1.0
 DPI_RANGE = (72, 600)
 BLEED_RANGE = (0.0, 2.0)
 
-MAX_IMAGE_PIXELS = 100_000_000   # a small file can hold a huge image; larger ones are not decoded
+MAX_IMAGE_PIXELS = 100_000_000      # a larger image is reduced to this while it is loaded
+MAX_DECODED_PIXELS = 400_000_000    # a small file can hold a huge image; larger ones are not decoded
 ALPHA_MODES = ("OPAQUE", "MASK", "BLEND")
+WRAP_MODES = ("repeat", "clamp", "mirror")
 DEFAULT_ALPHA_CUTOFF = 0.5
 CHUNK = 1 << 20          # pixels handled at once: keeps the memory bounded at 600 dpi
 MAX_SUBSAMPLES = 4       # per axis; coarser minification is taken from a reduced copy of the image
 TILE_EPS = 1e-3          # UVs this close to a whole number count as lying on the border of the image
+FAR_TILE = 1 << 31      # more copies of the image than any UV reaches
 EDGE_TOL = 1e-6          # pixels: a centre on a shared edge must not fall between two faces
 
 
@@ -69,11 +73,12 @@ def active_settings(state: dict) -> tuple[int, float] | None:
     return dpi, float(bleed)
 
 
-def _no_uv(paths, reason: str) -> UnfoldError:
+def _no_uv(paths, reason: str, file: str = "uv_source.json") -> UnfoldError:
     why = {
-        "missing": "work/uv_source.json is missing (the source file has no UV, or the UV was dropped by /prep)",
-        "stale": "work/uv_source.json does not match the current normalized.obj",
-        "invalid": "work/uv_source.json is corrupted or malformed",
+        "missing": "work/uv_source.json and work/paint.json are missing (the source file has no UV and no colours, "
+                   "or they were dropped by /prep)",
+        "stale": f"work/{file} does not match the current normalized.obj",
+        "invalid": f"work/{file} is corrupted or malformed",
     }[reason]
     try:
         settings = common.load_state(paths)["settings"]
@@ -89,18 +94,26 @@ def _no_uv(paths, reason: str) -> UnfoldError:
                        {"seam_source": settings.get("seam_source", "auto") if settings else None, "reason": reason})
 
 
-def check_source(paths) -> dict:
-    """The parsed ``uv_source.json``; raises NO_UV when it is missing, stale or invalid."""
-    if not paths.uv_source.is_file():
+def check_source(paths) -> tuple[dict | None, dict | None]:
+    """The parsed ``uv_source.json`` and ``paint.json``, None for the one that does not exist.
+
+    Raises NO_UV when both are missing or when one that exists is stale or invalid.
+    """
+    if not paths.uv_source.is_file() and not paths.paint.is_file():
         raise _no_uv(paths, "missing")
+    return tuple(_check_file(paths, f, f == paths.paint) if f.is_file() else None for f in (paths.uv_source, paths.paint))
+
+
+def _check_file(paths, file: Path, paint: bool) -> dict:
+    """One of the two source files, parsed; ``paint``: its faces may lack UVs and have colours."""
     try:
-        data = json.loads(paths.uv_source.read_bytes())
+        data = json.loads(file.read_bytes())
     except (OSError, ValueError, RecursionError):
-        raise _no_uv(paths, "invalid") from None
+        raise _no_uv(paths, "invalid", file.name) from None
     if not isinstance(data, dict) or not isinstance(data.get("faces"), list) or not isinstance(data.get("materials"), list):
-        raise _no_uv(paths, "invalid")
+        raise _no_uv(paths, "invalid", file.name)
     if not paths.normalized.is_file() or data.get("mesh_hash") != common.file_hash(paths.normalized):
-        raise _no_uv(paths, "stale")
+        raise _no_uv(paths, "stale", file.name)
     try:
         for m in data["materials"]:
             c = m.get("base_color")
@@ -111,14 +124,32 @@ def check_source(paths) -> dict:
             if m.get("missing_image") is not None and not isinstance(m["missing_image"], str):
                 raise ValueError(m["missing_image"])
             _alpha_of(m)
+            _wrap_of(m)
         for rec in data["faces"]:
-            uv = np.asarray(rec["uv"], dtype=float)
-            if (uv.shape != (3, 2) or not np.isfinite(uv).all() or int(rec["face"]) < 0
-                    or not 0 <= int(rec["material"]) < len(data["materials"])):
+            if (rec.get("uv") is not None or not paint) and not _finite(rec["uv"], (3, 2)):
                 raise ValueError(rec["face"])
-    except (AttributeError, KeyError, TypeError, ValueError):
-        raise _no_uv(paths, "invalid") from None
+            if paint and rec.get("colors") is not None and not _finite(rec["colors"], (3, 4)):
+                raise ValueError(rec["face"])
+            if int(rec["face"]) < 0 or not 0 <= int(rec["material"]) < len(data["materials"]):
+                raise ValueError(rec["face"])
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        raise _no_uv(paths, "invalid", file.name) from None
     return data
+
+
+def _finite(values, shape: tuple) -> bool:
+    a = np.asarray(values, dtype=float)
+    return a.shape == shape and bool(np.isfinite(a).all())
+
+
+def _wrap_of(material: dict) -> tuple[str, str]:
+    """How the image goes on outside 0-1 in u and v."""
+    wrap = material.get("wrap")
+    if wrap is None:
+        return WRAP_MODES[0], WRAP_MODES[0]
+    if not isinstance(wrap, list) or len(wrap) != 2 or any(w not in WRAP_MODES for w in wrap):
+        raise ValueError(wrap)
+    return tuple(wrap)
 
 
 def _alpha_of(material: dict) -> tuple[str, float]:
@@ -141,35 +172,40 @@ def _image_file(paths, rel: str) -> Path | None:
 
 
 def source_hash(paths) -> str:
-    """Hash of ``uv_source.json`` and of every image its faces use. Raises NO_UV like ``check_source``."""
-    return _source_hash(paths, check_source(paths))
+    """Hash of ``uv_source.json``, ``paint.json`` and every image their faces use. Raises NO_UV like ``check_source``."""
+    return _source_hash(paths, *check_source(paths))
 
 
-def _source_hash(paths, data: dict) -> str:
-    h = hashlib.sha256(paths.uv_source.read_bytes())
-    used = {int(rec["material"]) for rec in data["faces"]}
-    for rel in sorted({data["materials"][m].get("image") or "" for m in used} - {""}):
-        f = _image_file(paths, rel)
-        h.update(json.dumps([rel, common.file_hash(f) if f else None]).encode())
+def _source_hash(paths, uv: dict | None, paint: dict | None) -> str:
+    h = hashlib.sha256()
+    for file, data in ((paths.uv_source, uv), (paths.paint, paint)):
+        if data is None:
+            continue
+        if data is paint:                       # nothing is added without a paint.json: older exports stay current
+            h.update(b"paint.json")
+        h.update(file.read_bytes())
+        used = {int(rec["material"]) for rec in data["faces"]}
+        for rel in sorted({data["materials"][m].get("image") or "" for m in used} - {""}):
+            f = _image_file(paths, rel)
+            h.update(json.dumps([rel, common.file_hash(f) if f else None]).encode())
     return h.hexdigest()
 
 
 class Source:
-    """UVs, materials and decoded images of one project; images are read when a face needs them."""
+    """What one project prints: the ``Look`` of its faces and a hash of everything it is made from."""
 
     def __init__(self, paths):
-        data = check_source(paths)
-        self.paths = paths
-        self.hash = _source_hash(paths, data)
-        self.materials = data["materials"]
-        self.format = Path(str(data.get("source_file") or "")).suffix.lower()
-        self.faces = {int(r["face"]): (int(r["material"]), np.asarray(r["uv"], dtype=float)) for r in data["faces"]}
-        self._textures: dict[int, _Texture] = {}
-
-    def texture(self, material: int) -> _Texture:
-        if material not in self._textures:
-            self._textures[material] = _Texture(self.paths, self.materials[material], self.format)
-        return self._textures[material]
+        uv, paint = check_source(paths)
+        self.hash = _source_hash(paths, uv, paint)
+        materials: list[dict] = []
+        faces: dict[int, tuple] = {}
+        for data in (uv, paint):                # a face in both is printed from paint.json
+            if data is not None:
+                for r in data["faces"]:
+                    faces[int(r["face"])] = (int(r["material"]) + len(materials), r.get("uv"), r.get("colors"))
+                materials += data["materials"]
+        fmt = Path(str((uv or paint).get("source_file") or "")).suffix.lower()
+        self.look = Look(materials, fmt, faces, lambda rel: _image_file(paths, rel))
 
 
 # --------------------------------------------------------------------------
@@ -202,17 +238,25 @@ class _Texture:
     - anything else: image x base_color, value by value.
 
     Without a usable image the material is its flat base_color. Alpha is composited over white in sRGB.
+
+    ``tinted``: for faces with vertex colours, see ``tint``. Alpha then cannot be settled per texel, so where it
+    counts the image keeps it as a fourth channel (BLEND: next to colours already multiplied by it).
     """
 
-    def __init__(self, paths, material: dict, fmt: str = ""):
+    wrap = (WRAP_MODES[0], WRAP_MODES[0])
+
+    def __init__(self, open_image, material: dict, fmt: str = "", tinted: bool = False):
         self.warning = None
-        gltf = fmt in (".glb", ".gltf")
+        self.wrap = _wrap_of(material)
+        self.gltf = fmt in (".glb", ".gltf")
+        self.mode, self.cutoff = _alpha_of(material) if self.gltf else ("BLEND", 0.0)
         base = material.get("base_color")
-        base = np.clip(np.array([1.0] * 4 if base is None else (list(base) + [1.0])[:4], dtype=float), 0.0, 1.0)
-        pixels = None
+        self.base = np.clip(np.array([1.0] * 4 if base is None else (list(base) + [1.0])[:4], dtype=float), 0.0, 1.0)
+        image = None
         if material.get("image"):
+            tables = self._tables(np.ones(4) if fmt == ".obj" else self.base, tinted and self.gltf)
             try:
-                pixels = self._read(paths, material["image"])
+                image = self._read(open_image, material["image"], *tables)
             except _Unusable as err:
                 self.warning = warn(
                     "TEXTURE_MISSING", f"Image {material['image']} of material {material.get('name')} {err}; "
@@ -221,35 +265,53 @@ class _Texture:
             self.warning = warn(
                 "TEXTURE_MISSING", f"Image {material['missing_image']} of material {material.get('name')} was not found by /prep; "
                 "the material is printed in its flat colour.", material=material.get("name"), image=material["missing_image"])
-        if pixels is None:
-            pixels = np.full((1, 1, 4), 255, np.uint8)
-        elif fmt == ".obj":
-            base = np.ones(4)
-        # a table per channel is exact and needs no float copy of the image
+        self.flat = image is None
+        self.tints = tinted and (self.gltf or self.flat)    # elsewhere an image is what the author sees
+        if self.flat:
+            image = self._composite(np.full((1, 1, 4), 255, np.uint8), *self._tables(self.base, False))
+        self.levels = {0: image}
+
+    def _tables(self, base: np.ndarray, keep_alpha: bool):
+        """(colour tables indexed [channel][alpha][value], alpha table or None): exact, without a float copy of the image."""
         value = np.arange(256) / 255.0
         alpha = value * base[3]
-        if gltf:
-            mode, cutoff = _alpha_of(material)
-            if mode == "OPAQUE":
-                alpha = np.ones(256)
-            elif mode == "MASK":
-                alpha = (alpha >= cutoff).astype(float)
-        a = pixels[..., 3]
-        rgb = np.empty(pixels.shape[:2] + (3,), np.uint8)
-        table = np.empty((256, 256), np.uint8)
+        if self.mode == "OPAQUE":
+            alpha, keep_alpha = np.ones(256), False
+        elif self.mode == "MASK" and not keep_alpha:
+            alpha = (alpha >= self.cutoff).astype(float)
+        tables = np.empty((3, 256, 256), np.uint8)
         for ch in range(3):
             colour = value * base[ch]
-            if gltf and base[ch] != 1.0:                    # factor 1 must not go there and back through floats
+            if self.gltf and base[ch] != 1.0:               # factor 1 must not go there and back through floats
                 colour = _to_srgb(_to_linear(value) * base[ch])
-            table[:] = np.floor((colour[None, :] * alpha[:, None] + 1.0 - alpha[:, None]) * 255.0 + 0.5)
-            rgb[..., ch] = table[a, pixels[..., ch]]
-        self.levels = {0: rgb}
+            if not keep_alpha:
+                shown = colour[None, :] * alpha[:, None] + 1.0 - alpha[:, None]
+            elif self.mode == "BLEND":
+                shown = colour[None, :] * alpha[:, None]
+            else:
+                shown = colour[None, :]
+            tables[ch] = np.floor(shown * 255.0 + 0.5)
+        return tables, np.floor(alpha * 255.0 + 0.5).astype(np.uint8) if keep_alpha else None
 
     @staticmethod
-    def _read(paths, rel: str):
-        """The image as RGBA; raises _Unusable. The size is checked before any pixel is decoded."""
+    def _composite(rgba: np.ndarray, tables, alpha) -> np.ndarray:
+        out = np.empty(rgba.shape[:2] + (3 if alpha is None else 4,), np.uint8)
+        for ch in range(3):
+            out[..., ch] = tables[ch][rgba[..., 3], rgba[..., ch]]
+        if alpha is not None:
+            out[..., 3] = alpha[rgba[..., 3]]
+        return out
+
+    @classmethod
+    def _read(cls, open_image, rel: str, tables, alpha) -> np.ndarray:
+        """The image after ``_composite``; raises _Unusable. The size is checked before any pixel is decoded.
+
+        An image over MAX_IMAGE_PIXELS is area-averaged by a whole factor. It goes through in bands of rows, so
+        that besides the decoded file only the result is held in memory, and every band is composited before it
+        is averaged: the averages of colours and of alpha separately would not give the same picture.
+        """
         from PIL import Image
-        f = _image_file(paths, rel)
+        f = open_image(rel)
         if f is None:
             raise _Unusable("is missing")
         try:
@@ -262,80 +324,289 @@ class _Texture:
                     Image.MAX_IMAGE_PIXELS = limit
             with im:
                 w, h = im.size
-                if w * h > MAX_IMAGE_PIXELS:
+                if w * h > MAX_DECODED_PIXELS:
                     raise _Unusable(f"is too large ({w} x {h} pixels, the limit is "
-                                    f"{MAX_IMAGE_PIXELS // 1_000_000} megapixels)")
-                if im.mode.startswith("I;16"):              # 16-bit grey: Pillow would clip instead of scaling
-                    im = Image.fromarray((np.asarray(im).astype(np.uint32) // 257).astype(np.uint8))
-                return np.asarray(im.convert("RGBA"))
+                                    f"{MAX_DECODED_PIXELS / 1e6:g} megapixels)")
+                n = 1
+                while -(-w // n) * -(-h // n) > MAX_IMAGE_PIXELS:
+                    n += 1
+                W, H = -(-w // n), -(-h // n)
+                # what a JPEG decoder can reduce by itself never becomes pixels here; ``box`` is the exact size of
+                # the picture in the pixels that are decoded, whose last row and column it may fill only in part
+                drafted = im.draft(im.mode, (max(1, w // n), max(1, h // n))) if n > 1 else None
+                box = (float(w), float(h)) if drafted is None else drafted[1][2:]
+                grey = np.asarray(im) if im.mode.startswith("I;16") else None
+                w, h = im.size
+                out = np.empty((H, W, 3 if alpha is None else 4), np.uint8)
+                step = max(1, 4 * CHUNK // (w * n))
+                for r in range(0, H, step):
+                    s = min(H, r + step)
+                    top, end = r * box[1] / H, min(s * box[1] / H, float(h))
+                    first, last = math.floor(top), min(h, math.ceil(end))
+                    if grey is not None:                    # 16-bit grey: Pillow would clip instead of scaling
+                        band = Image.fromarray((grey[first:last].astype(np.uint32) // 257).astype(np.uint8))
+                    else:
+                        band = im.crop((0, first, w, last))
+                    part = cls._composite(np.asarray(band.convert("RGBA")), tables, alpha)
+                    # The new pixels share the picture out evenly. Averaging whole blocks instead would leave a
+                    # partial block at the end of a size that is no multiple of the factor, and shift the picture.
+                    out[r:s] = part if n == 1 else cls._average(part, (W, s - r), (0, top - first, box[0], end - first))
+                return out
         except _Unusable:
             raise
         except Exception:  # noqa: BLE001 - whatever is wrong with it, the image cannot be used
             raise _Unusable("is unreadable") from None
 
+    @staticmethod
+    def _average(a: np.ndarray, size: tuple[int, int], box=None) -> np.ndarray:
+        """Area average; the channels do not affect each other (Pillow would weight the colours of RGBA by alpha)."""
+        from PIL import Image
+        im = Image.fromarray(a) if a.shape[2] == 3 else Image.frombuffer("CMYK", a.shape[1::-1], a.tobytes(), "raw", "CMYK", 0, 1)
+        return np.asarray(im.resize(size, Image.Resampling.BOX, box))
+
     def level(self, k: int):
         """The image area-averaged to 1/2^k of its size."""
         if k not in self.levels:
-            from PIL import Image
             h, w = self.levels[0].shape[:2]
-            size = max(1, round(w / 2 ** k)), max(1, round(h / 2 ** k))
-            self.levels[k] = np.asarray(Image.fromarray(self.levels[0]).resize(size, Image.Resampling.BOX))
+            self.levels[k] = self._average(self.levels[0], (max(1, round(w / 2 ** k)), max(1, round(h / 2 ** k))))
         return self.levels[k]
+
+    def level_for(self, big: float, small: float) -> tuple[int, int]:
+        """(level, samples per axis) for samples ``big`` and ``small`` texels apart, in the direction where the image
+        is squeezed most and least."""
+        k = 0
+        if big > 1.0:
+            k = max(0, math.floor(math.log2(max(small, 1e-9))), math.ceil(math.log2(big / MAX_SUBSAMPLES)))
+            k = min(k, max(0, math.ceil(math.log2(max(self.levels[0].shape[:2])))))
+        return k, min(MAX_SUBSAMPLES, max(1, math.ceil(big / 2 ** k - 1e-6)))
+
+    def tint(self, shown: np.ndarray | None, colours: np.ndarray) -> np.ndarray:
+        """RGB (n, 3) uint8 under the vertex colours (n, 4) of a face.
+
+        ``shown``: the averaged image values 0-255 (n, 3 or 4), not used by a flat material. glTF multiplies in
+        linear light, alpha included, and applies alpha_mode afterwards. In other formats the vertex colours take
+        the place of base_color.
+        """
+        rgb, a = colours[:, :3], colours[:, 3]
+        if self.flat:
+            if self.gltf:
+                rgb, a = _to_srgb(rgb * self.base[:3]), a * self.base[3]
+        else:
+            image = shown.astype(float) / 255.0
+            if image.shape[1] == 4:
+                a = a * image[:, 3]
+                if self.mode == "BLEND":
+                    image[:, :3] /= np.maximum(image[:, 3:], 1e-9)
+            rgb = _to_srgb(_to_linear(np.minimum(image[:, :3], 1.0)) * rgb)
+        if self.mode == "OPAQUE":
+            a = np.ones(len(a))
+        elif self.mode == "MASK":
+            a = (a >= self.cutoff - 1e-6).astype(float)
+        a = a[:, None]
+        return np.floor((rgb * a + 1.0 - a) * 255.0 + 0.5).astype(np.uint8)
+
+
+def _tile_of(lo: float, hi: float) -> tuple[int, int] | None:
+    """(n, n) if a face with UVs from ``lo`` to ``hi`` along one axis lies within copy n of the image, else None.
+
+    Such a face must not pick up the opposite border of the image: blending across the border is only right where
+    the face itself crosses it.
+    """
+    a, b = math.floor(lo + TILE_EPS), math.ceil(hi - TILE_EPS)
+    return (a, a) if b - a == 1 else None
+
+
+def _axis(t, size: int, wrap: str, tile):
+    """Two texel indices and the weight of the second one, for texel coordinates ``t``; ``tile``: first and last copy
+    of the image to take them from (numbers, or arrays with one per coordinate), or None for any."""
+    i = np.floor(t - 0.5)
+    f = (t - 0.5 - i).astype(np.float32)
+    i = i.astype(np.int64)
+    j = i + 1
+    if wrap == "clamp":
+        return np.clip(i, 0, size - 1), np.clip(j, 0, size - 1), f
+    if tile is not None:
+        i, j = (np.clip(v, tile[0] * size, tile[1] * size + size - 1) for v in (i, j))
+    if wrap == "mirror":
+        i, j = i % (2 * size), j % (2 * size)
+        return np.minimum(i, 2 * size - 1 - i), np.minimum(j, 2 * size - 1 - j), f
+    return i % size, j % size, f
+
+
+def _blend(image: np.ndarray, u, v, wrap: tuple, tile: tuple) -> np.ndarray:
+    """Bilinear values (n, channels) of ``image`` at ``u``, ``v``."""
+    h, w = image.shape[:2]
+    flat = image.reshape(-1, image.shape[2])
+    c0, c1, fx = _axis(u * w, w, wrap[0], tile[0])
+    # row = (1 - v) * height; the rows of tile [n, n+1] in v are those of tile -n
+    r0, r1, fy = _axis((1.0 - v) * h, h, wrap[1], None if tile[1] is None else (-tile[1][1], -tile[1][0]))
+    fx, fy = fx[:, None], fy[:, None]
+    top = flat[r0 * w + c0] * (1 - fx) + flat[r0 * w + c1] * fx
+    bottom = flat[r1 * w + c0] * (1 - fx) + flat[r1 * w + c1] * fx
+    return top * (1 - fy) + bottom * fy
+
+
+class Look:
+    """The printed colours of a mesh: what ``page_artwork`` lays out on the sheets.
+
+    ``materials``: entries as in ``uv_source.json``; ``fmt``: suffix of the source file, such as ".glb";
+    ``faces``: face -> (material, uv (3, 2) or None, colors (3, 4) or None); ``open_image(rel)``: path of an image
+    file, or None. Images are read when a face needs them. Faces that are left out, and faces without UVs, colors
+    and base_color, are blank paper.
+    """
+
+    def __init__(self, materials: list[dict], fmt: str, faces: dict, open_image):
+        self.materials, self.fmt, self.open_image = materials, fmt.lower(), open_image
+        self.faces: dict[int, tuple] = {}
+        for f, (material, uv, colors) in faces.items():
+            if uv is None and colors is None and materials[material].get("base_color") is None:
+                continue
+            if colors is not None:
+                colors = np.clip(np.asarray(colors, dtype=float), 0.0, 1.0)
+                if colors.shape[1] == 3:
+                    colors = np.hstack([colors, np.ones((3, 1))])
+                if (colors == 1.0).all() and self.fmt in (".glb", ".gltf"):
+                    colors = None                 # a factor of 1
+            self.faces[int(f)] = (int(material), None if uv is None else np.asarray(uv, dtype=float), colors)
+        self._textures: dict[str, _Texture] = {}
+        self._arrays = None
+
+    def texture(self, material: int, uv: bool = True, tinted: bool = False) -> _Texture:
+        """The material as faces with or without UVs show it; entries with the same content share one."""
+        m = self.materials[material]
+        if not uv:                                # no place in the image, so it does not matter if there is one
+            m = {k: v for k, v in m.items() if k not in ("image", "missing_image")}
+        key = json.dumps([m, tinted], sort_keys=True)
+        if key not in self._textures:
+            self._textures[key] = _Texture(self.open_image, m, self.fmt, tinted)
+        return self._textures[key]
+
+    def surface(self, face: int) -> tuple | None:
+        """(texture, uv, colors or None) of a face, None for blank paper."""
+        if face not in self.faces:
+            return None
+        material, uv, colors = self.faces[face]
+        return (self.texture(material, uv is not None, colors is not None),
+                np.zeros((3, 2)) if uv is None else uv, colors)
+
+    def colours(self, face, bary, texels=1.0) -> np.ndarray:
+        """Printed colours, uint8 RGB (n, 3), at barycentric positions ``bary`` (n, 3) of ``face`` (one or n of them),
+        averaged over ``texels`` x ``texels`` source texels (one value or n)."""
+        bary = np.asarray(bary, dtype=float).reshape(-1, 3)
+        n = len(bary)
+        face, texels = np.broadcast_to(face, n), np.broadcast_to(np.asarray(texels, dtype=float), n)
+        out = np.full((n, 3), 255, np.uint8)
+        if self._arrays is None:
+            self._arrays = self._gather()
+        row, textures, which, corners, tints, tiles = self._arrays
+        at = np.full(n, -1)
+        known = (face >= 0) & (face < len(row))
+        at[known] = row[face[known]]
+        for g in np.unique(which[at[at >= 0]]).tolist():
+            tex, mine = textures[g], np.nonzero((at >= 0) & (which[at] == g))[0]
+            if tex.flat and not tex.tints:
+                out[mine] = tex.levels[0][0, 0]
+                continue
+            # the same choice as ``level_for`` with an equal squeeze in every direction
+            t = np.maximum(texels[mine], 1.0)
+            k = np.minimum(np.floor(np.log2(t)), math.ceil(math.log2(max(tex.levels[0].shape[:2])))).astype(np.int64)
+            m = np.clip(np.ceil(t / 2.0 ** k - 1e-6), 1, MAX_SUBSAMPLES).astype(np.int64)
+            plan = k * (MAX_SUBSAMPLES + 1) + m
+            for step in np.unique(plan).tolist():
+                idx = mine[plan == step]
+                for s in range(0, len(idx), CHUNK):
+                    i = idx[s:s + CHUNK]
+                    r = at[i]
+                    out[i] = _shade(tex, *divmod(step, MAX_SUBSAMPLES + 1), corners[r], tiles[r],
+                                    tints[r] if tex.tints else None, bary[i], texels[i])
+        return out
+
+    def _gather(self):
+        """The faces as arrays: row of each face (-1: blank), textures, and per row texture, UVs, colours and tiles."""
+        ids = sorted(self.faces)
+        row = np.full(ids[-1] + 1 if ids else 0, -1)
+        row[ids] = np.arange(len(ids))
+        textures: list[_Texture] = []
+        number: dict[int, int] = {}
+        which = np.zeros(len(ids), np.int64)
+        corners, tints = np.zeros((len(ids), 3, 2)), np.ones((len(ids), 3, 4))
+        tiles = np.empty((len(ids), 2, 2), np.int64)
+        tiles[:] = (-FAR_TILE, FAR_TILE)
+        for r, f in enumerate(ids):
+            tex, corners[r], colors = self.surface(f)
+            if id(tex) not in number:
+                number[id(tex)] = len(textures)
+                textures.append(tex)
+            which[r] = number[id(tex)]
+            if colors is not None:
+                tints[r] = colors
+            for ax in range(2):
+                tile = _tile_of(corners[r, :, ax].min(), corners[r, :, ax].max())
+                if tile is not None:
+                    tiles[r, ax] = tile
+        return row, textures, which, corners, tints, tiles
+
+
+def _shade(tex: _Texture, k: int, m: int, corners, tiles, tints, bary, texels) -> np.ndarray:
+    """RGB (n, 3) uint8 at ``bary`` from level ``k`` with ``m`` x ``m`` samples; one row of every array per position."""
+    if tints is not None:
+        tints = np.einsum("ni,nic->nc", bary, tints)
+        if tex.flat:
+            return tex.tint(None, tints)
+    uv = np.einsum("ni,nic->nc", bary, corners)
+    image = tex.level(k)
+    h, w = tex.levels[0].shape[:2]
+    tile = tuple((tiles[:, ax, 0], tiles[:, ax, 1]) for ax in range(2))
+    total = np.zeros((len(uv), image.shape[2]), np.float32)
+    steps = (np.arange(m) + 0.5) / m - 0.5
+    for dy in steps:
+        for dx in steps:
+            total += _blend(image, uv[:, 0] + dx * texels / w, uv[:, 1] + dy * texels / h, tex.wrap, tile)
+    return _finish(tex, total / (m * m), tints)
+
+
+def _finish(tex: _Texture, shown: np.ndarray, tints) -> np.ndarray:
+    if tints is not None:
+        return tex.tint(shown, tints)
+    return np.floor(shown + 0.5).clip(0, 255).astype(np.uint8)
 
 
 class _FaceMap:
     """Colours of one face as a function of the sheet position in pixels (x right, y down)."""
 
-    def __init__(self, texture: _Texture, Q: np.ndarray, uv: np.ndarray):
-        """``Q``: the face's corners on the sheet; ``uv``: the same corners in the image."""
-        self.q0, self.uv0 = Q[0], uv[0]
-        J = np.stack([uv[1] - uv[0], uv[2] - uv[0]], 1) @ np.linalg.inv(np.stack([Q[1] - Q[0], Q[2] - Q[0]], 1))
+    def __init__(self, texture: _Texture, Q: np.ndarray, uv: np.ndarray, colors: np.ndarray | None = None):
+        """``Q``: the face's corners on the sheet; ``uv`` and ``colors``: the same corners in the image, and their colours."""
+        self.texture, self.q0, self.uv0 = texture, Q[0], uv[0]
+        to_bary = np.linalg.inv(np.stack([Q[1] - Q[0], Q[2] - Q[0]], 1))
+        self.to_bary, self.colors = to_bary, colors if colors is not None and texture.tints else None
+        self.J = J = np.stack([uv[1] - uv[0], uv[2] - uv[0]], 1) @ to_bary
         h, w = texture.levels[0].shape[:2]
         # texels per printed pixel, in the direction where the image is squeezed least and most
         big, small = np.linalg.svd(J * np.array([[w], [h]]), compute_uv=False)
-        k = 0
-        if big > 1.0:
-            k = max(0, math.floor(math.log2(max(small, 1e-9))), math.ceil(math.log2(big / MAX_SUBSAMPLES)))
-            k = min(k, max(0, math.ceil(math.log2(max(w, h)))))
+        k, self.sub = texture.level_for(big, small)
         self.image = texture.level(k)
-        self.sub = min(MAX_SUBSAMPLES, max(1, math.ceil(big / 2 ** k - 1e-6)))
-        self.J = J
-        # A face inside one copy of the image must not pick up the opposite border of it: blending across
-        # the border is only right where the face itself crosses it.
-        self.tile = []
-        for lo, hi in zip(uv.min(0), uv.max(0)):
-            a, b = math.floor(lo + TILE_EPS), math.ceil(hi - TILE_EPS)
-            self.tile.append(a if b - a == 1 else None)
+        self.tile = tuple(_tile_of(lo, hi) for lo, hi in zip(uv.min(0), uv.max(0)))
 
-    def _axis(self, t, size: int, tile):
-        """Two texel indices and the weight of the second one, for texel coordinates ``t``."""
-        i = np.floor(t - 0.5)
-        f = (t - 0.5 - i).astype(np.float32)
-        i = i.astype(np.int64)
-        j = i + 1
-        if tile is not None:
-            i, j = (np.clip(v, tile * size, tile * size + size - 1) for v in (i, j))
-        return i % size, j % size, f
+    def _tints(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """Vertex colours (n, 4); beside the face, where the bleed samples, those of its border."""
+        X, Y = x - self.q0[0], y - self.q0[1]
+        b1, b2 = (np.maximum(row[0] * X + row[1] * Y, 0.0) for row in self.to_bary)
+        b0 = np.maximum(1.0 - b1 - b2, 0.0)
+        return (np.stack([b0, b1, b2], 1) / (b0 + b1 + b2)[:, None]) @ self.colors
 
     def __call__(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """RGB (n, 3) uint8 at sheet positions ``x``, ``y`` (pixel centres are at +0.5)."""
-        h, w = self.image.shape[:2]
-        flat = self.image.reshape(-1, 3)
-        total = np.zeros((len(x), 3), np.float32)
+        tints = None if self.colors is None else self._tints(x, y)
+        if self.texture.flat:
+            return np.broadcast_to(self.image[0, 0], (len(x), 3)) if tints is None else self.texture.tint(None, tints)
+        total = np.zeros((len(x), self.image.shape[2]), np.float32)
         steps = (np.arange(self.sub) + 0.5) / self.sub - 0.5
         for dy in steps:
             for dx in steps:
                 X, Y = x + dx - self.q0[0], y + dy - self.q0[1]
-                u = self.uv0[0] + self.J[0, 0] * X + self.J[0, 1] * Y
-                v = self.uv0[1] + self.J[1, 0] * X + self.J[1, 1] * Y
-                c0, c1, fx = self._axis(u * w, w, self.tile[0])
-                # row = (1 - v) * height; the rows of tile [n, n+1] in v are those of tile -n
-                r0, r1, fy = self._axis((1.0 - v) * h, h, None if self.tile[1] is None else -self.tile[1])
-                fx, fy = fx[:, None], fy[:, None]
-                top = flat[r0 * w + c0] * (1 - fx) + flat[r0 * w + c1] * fx
-                bottom = flat[r1 * w + c0] * (1 - fx) + flat[r1 * w + c1] * fx
-                total += top * (1 - fy) + bottom * fy
-        return np.floor(total / (self.sub * self.sub) + 0.5).clip(0, 255).astype(np.uint8)
+                total += _blend(self.image, self.uv0[0] + self.J[0, 0] * X + self.J[0, 1] * Y,
+                                self.uv0[1] + self.J[1, 0] * X + self.J[1, 1] * Y, self.texture.wrap, self.tile)
+        return _finish(self.texture, total / (self.sub * self.sub), tints)
 
 
 # --------------------------------------------------------------------------
@@ -507,7 +778,7 @@ def page_artwork_report(source: Source, unfold: dict, layout: dict, page_number:
         R = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
         move[name] = lambda p, R=R, d=np.array([pl["tx"], pl["ty"]], float): np.asarray(p, float) @ R.T + d
 
-    used: list[int] = []
+    used: list[tuple[int, _Texture]] = []
     maps: dict[str, dict] = {}
     outline: dict[str, list] = {}
     for isl in islands:
@@ -521,11 +792,13 @@ def page_artwork_report(source: Source, unfold: dict, layout: dict, page_number:
             colour_of = None
             if abs(e[0, 0] * e[1, 1] - e[0, 1] * e[1, 0]) < 1e-9:
                 continue                                  # no area on paper, no pixels either
-            if tri["face"] in source.faces:
-                material, uv = source.faces[tri["face"]]
-                if material not in used:
-                    used.append(material)
-                colour_of = _FaceMap(source.texture(material), Q, uv)
+            surface = source.look.surface(tri["face"])
+            if surface is not None:
+                texture, uv, colors = surface
+                material = source.look.faces[tri["face"]][0]
+                if texture.warning and (material, texture) not in used:
+                    used.append((material, texture))
+                colour_of = _FaceMap(texture, Q, uv, colors)
             maps[isl["id"]][tri["face"]] = colour_of
             sheet.paint_face(Q, colour_of)
 
@@ -547,10 +820,9 @@ def page_artwork_report(source: Source, unfold: dict, layout: dict, page_number:
             _bleed(sheet, maps[i], sides[i], flaps[i], shapely.STRtree(rest) if rest else None, bleed_mm,
                    float(layout.get("padding_mm", 0.0)) / 2)
     warnings: list[dict] = []
-    for m in sorted(used):
-        w = source.texture(m).warning
-        if w and w not in warnings:              # glTF primitives that share a material have an entry each
-            warnings.append(w)
+    for _, texture in sorted(used, key=lambda u: u[0]):
+        if texture.warning not in warnings:      # glTF primitives that share a material have an entry each
+            warnings.append(texture.warning)
     return sheet.image(), warnings
 
 
@@ -558,6 +830,6 @@ def page_artwork(paths, unfold: dict, layout: dict, page_number: int, dpi: float
     """The artwork of one sheet as an RGBA image, transparent where there is none; None for a sheet without any.
 
     The image starts at the lower left corner of the sheet and one pixel is 25.4 / dpi mm (``sheet_pixels``).
-    Raises NO_UV when the project has no usable UVs.
+    Raises NO_UV when the project has no usable UVs or colours.
     """
     return page_artwork_report(Source(paths), unfold, layout, page_number, dpi, bleed_mm)[0]
