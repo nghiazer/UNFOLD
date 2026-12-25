@@ -1,5 +1,8 @@
 # UNFOLD
 
+[![Licence: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
+
 **Turn a 3D model into a papercraft pattern, driven by plain language through Claude Code.**
 
 UNFOLD is a workspace for [Claude Code](https://claude.com/claude-code) that replaces Pepakura Designer. There is no graphical interface: you type slash commands (`/unfold`, `/edit-seam`, `/qa`…) or just describe what you want in English, and Claude calls headless Python scripts to unfold the mesh, lay out pages, check the result and export a PDF/SVG pattern with an assembly guide.
@@ -115,7 +118,9 @@ UNFOLD/
 │   └── settings.json       script permissions, hook
 ├── projects/<name>/        input/ (read-only), state.json, work/, output/
 ├── tests/                  pytest and sample meshes
-└── requirements.txt
+├── requirements.txt
+├── LICENSE                 MIT licence for the code and documentation
+└── THIRD_PARTY_NOTICES.md  what the licence does not cover: the models in projects/
 ```
 
 ## Use without Claude Code
@@ -147,3 +152,7 @@ Script messages, printed text and Claude's replies are in English.
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+UNFOLD is released under the [MIT License](LICENSE). The licence does not cover the third-party 3D models in `projects/`; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
