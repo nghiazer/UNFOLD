@@ -54,6 +54,7 @@ Never let the code and the contract drift apart silently.
 | `tests/test_flap_room.py` | Flaps shrink, trim and hide themselves |
 | `tests/test_up_axis.py` | The `UP_AXIS_SUSPECT` up-axis warning |
 | `tests/test_decimate.py` | The built-in decimator and `/prep --decimate` |
+| `tests/test_intersect.py` | Finding faces that cut through each other |
 | `tests/test_artwork.py` | Texture printing |
 | `tests/test_gltf_materials.py` | UV sets, texture transforms and alpha modes read from glTF/GLB |
 | `tests/test_qa_suggestions.py` | QA suggestions that can work, and pieces that are too thin |

@@ -20,7 +20,7 @@ Every change of user intent goes through an `/edit-*` command (i.e. `scripts/pro
 
 | Folder | Role |
 |---|---|
-| `scripts/` | Python: `common.py`, `mesh_prep.py`, `unfold.py`, `pack_layout.py`, `render_preview.py`, `export_print.py`, `project.py`, `decimate.py`, `artwork.py`, `sample_meshes.py` |
+| `scripts/` | Python: `common.py`, `mesh_prep.py`, `unfold.py`, `pack_layout.py`, `render_preview.py`, `export_print.py`, `project.py`, `decimate.py`, `intersect.py`, `artwork.py`, `sample_meshes.py` |
 | `projects/<name>/input/` | original 3D file, read-only |
 | `projects/<name>/state.json` | user intent: `settings` and `overrides`; only scripts write it |
 | `projects/<name>/work/` | intermediate products (`normalized.obj`, `mesh_report.json`, `unfold.json`, `layout.json`, PNGs); regenerable |

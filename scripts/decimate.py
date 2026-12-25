@@ -19,6 +19,9 @@ Quadric-error edge collapse (Garland & Heckbert) in pure Python/numpy:
   collapsed as if they were free.
 * A collapse is refused when it would change the topology (link condition), duplicate a
   face, turn a face normal over or make a needle that the cleaning step would delete.
+* Nothing of this looks at faces that are not neighbours, so thin walls can end up cutting
+  through each other.  Only if that happened, the reduction is repeated with a guard that also
+  refuses every collapse after which a face would cut one it did not cut before.
 
 Everything is computed in units of the bounding box diagonal.  Ties are broken by vertex
 index, there is no randomness and no dependence on set ordering.
@@ -29,6 +32,8 @@ import heapq
 import math
 
 import numpy as np
+
+import intersect
 
 UV_SEAM_TOL = 1e-4        # same as contract section 6a
 W_BORDER = 20.0           # constraint quadric weights, relative to the face planes
@@ -283,6 +288,114 @@ def _closest_bary(p, a, b, c):
 
 
 # --------------------------------------------------------------------------
+# Guard against new self-intersections
+# --------------------------------------------------------------------------
+
+class _Guard:
+    """Answers "would this collapse make a face cut one it did not cut before?".
+
+    Face boxes are kept in blocks of neighbouring faces, each with a box around the block: one
+    array test finds the blocks near the changed faces, a second one the faces in them.  After
+    a collapse the boxes of the changed faces are exact and block boxes only grow, so nothing
+    near is ever missed.
+    """
+    BLOCK = 32
+
+    def __init__(self, m: _Mesh):
+        self.m = m
+        self.P = np.array(m.pos)
+        self.F = np.array(m.F, dtype=np.int64)
+        self.box = np.empty((len(self.F), 6))        # (lo, -hi), as in intersect
+        self.rebuild()
+
+    def rebuild(self):
+        """Sort the faces that are left into tight blocks again."""
+        m, b = self.m, self.BLOCK
+        live = np.nonzero(np.array(m.alive))[0]
+        T = self.P[self.F[live]]
+        self.box[:] = np.inf                         # removed faces are near nothing
+        self.box[live] = np.concatenate([T.min(axis=1), -T.max(axis=1)], axis=1) - intersect.TOL
+        order = live[intersect.spatial_order(T.mean(axis=1))]
+        n = -(-len(order) // b)
+        self.members = np.full(n * b, -1, dtype=np.int64)
+        self.members[:len(order)] = order
+        self.members = self.members.reshape(n, b)
+        self.block_of = np.zeros(len(self.F), dtype=np.int64)
+        self.block_of[order] = np.arange(len(order)) // b
+        self.blocks = np.minimum.reduceat(self.box[order], np.arange(0, len(order), b), axis=0)
+        self.count = len(live)
+
+    def _near(self, reach):
+        """Live faces whose box meets the box ``reach``, given as (hi, -lo); ascending."""
+        f = self.members[(self.blocks <= reach).all(axis=1)].reshape(-1)
+        f = f[f >= 0]
+        return np.sort(f[(self.box[f] <= reach).all(axis=1)])
+
+    @staticmethod
+    def _candidates(X, box, Y, other):
+        """Pairs (index in Y, index in X) worth the full test.  X are a few faces and Y can be many
+        (long slivers, a fan), so the planes of X sort out most of them with one product each."""
+        e = X[:, [1, 2, 0]] - X
+        n = np.cross(e[:, 0], e[:, 1])
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
+        side = (Y.reshape(-1, 3) @ n.T - np.einsum("ij,ij->i", X[:, 0], n)).reshape(-1, 3, len(X))
+        y, x = np.nonzero((side.min(axis=1) <= intersect.TOL) & (side.max(axis=1) >= -intersect.TOL))
+        near = ((other[y, :3] <= -box[x, 3:]) & (box[x, :3] <= -other[y, 3:])).all(axis=1)
+        y, x = y[near], x[near]
+        # flush in the plane, but outside of one of the edges
+        out = np.cross(e, n[:, None, :])
+        out /= np.maximum(np.linalg.norm(out, axis=2), 1e-300)[:, :, None]
+        beyond = np.einsum("kcd,ked->kce", Y[y], out[x]) - np.einsum("ked,ked->ke", X, out)[x][:, None, :]
+        flush = (np.abs(side[y, :, x]) <= intersect.TOL).all(axis=1)
+        good = ~(flush & (beyond.min(axis=1) >= -intersect.TOL / 2).any(axis=1))
+        return y[good], x[good]
+
+    def allows(self, keep, drop, p) -> bool:
+        vf, F = self.m.vf, self.m.F
+        star = sorted(set(vf[keep] + vf[drop]))
+        dead = [f for f in vf[drop] if keep in F[f]]
+        moved = np.array([f for f in star if f not in dead], dtype=np.int64)
+        I = self.F[moved]
+        I = np.where(I == drop, keep, I)
+        X = self.P[I]
+        X[I == keep] = p
+        box = np.concatenate([X.min(axis=1), -X.max(axis=1)], axis=1) - intersect.TOL
+        lo = box.min(axis=0)
+        near = self._near(np.concatenate([-lo[3:], -lo[:3]]))
+        near = near[~np.isin(near, star)]
+        J = self.F[near]
+        Y = self.P[J]
+        b, a = self._candidates(X, box, Y, self.box[near])                # changed against unchanged faces
+        # the changed ones among themselves: they all meet at ``keep``
+        turn = (np.argmax(I == keep, axis=1)[:, None] + np.arange(3)) % 3
+        c = d = np.zeros(0, dtype=np.int64)
+        for i, j in intersect.star_pairs(np.take_along_axis(X, turn[:, :, None], axis=1), intersect.TOL):
+            c, d = np.concatenate([c, i]), np.concatenate([d, j])
+        IA, IB = np.concatenate([I[a], I[c]]), np.concatenate([J[b], I[d]])
+        XA, XB = np.concatenate([X[a], X[c]]), np.concatenate([Y[b], X[d]])
+        cut = np.nonzero(intersect.faces_cut(XA, IA, XB, IB, intersect.TOL))[0]
+        if not len(cut):
+            return True
+        fa = np.concatenate([moved[a], moved[c]])[cut]
+        fb = np.concatenate([near[b], moved[d]])[cut]
+        IA, IB = self.F[fa], self.F[fb]
+        return bool(intersect.faces_cut(self.P[IA], IA, self.P[IB], IB, intersect.TOL).all())
+
+    def update(self, keep, drop, dead):
+        """Follow a collapse that ``_Mesh`` has just made; ``dead`` are the faces it removed."""
+        self.P[keep] = self.m.pos[keep]
+        self.box[dead] = np.inf
+        f = np.array(self.m.vf[keep], dtype=np.int64)
+        I = self.F[f]
+        self.F[f] = I = np.where(I == drop, keep, I)
+        T = self.P[I]
+        self.box[f] = np.concatenate([T.min(axis=1), -T.max(axis=1)], axis=1) - intersect.TOL
+        np.minimum.at(self.blocks, self.block_of[f], self.box[f])
+        if self.m.nfaces < self.count // 2:
+            self.rebuild()
+
+
+# --------------------------------------------------------------------------
 # Collapse loop
 # --------------------------------------------------------------------------
 
@@ -332,30 +445,9 @@ class _Mesh:
                     out.append(pair)
         return out
 
-    def evaluate(self, a, b):
-        """(cost, keep, position) of the best collapse of edge a-b, or None if none is allowed."""
-        sa, sb = self.status[a], self.status[b]
-        if sa and sb and (b not in self.fn[a] or (sa == CORNER and sb == CORNER)):
-            return None
-        pa, pb = self.pos[a], self.pos[b]
+    def _free_quadric(self, a, b):
+        """Quadric of the position for merging two free vertices."""
         q = [i + j for i, j in zip(self.Q[a], self.Q[b])]
-        dx, dy, dz = pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]
-        l2 = dx * dx + dy * dy + dz * dz
-        base = SHAPE_WEIGHT * l2 * l2
-        if sa or sb:
-            best = None
-            for keep, drop in ((a, b), (b, a)):
-                if self.status[drop] > self.status[keep] or self.status[drop] == CORNER:
-                    continue
-                p = self.pos[keep]
-                cost = max(_quad(q, *p), 0.0)
-                if self.has_uv:
-                    for wk, wd in self._wedge_pairs(keep, drop):
-                        if self.A[wk][18] + self.A[wd][18] > 0:
-                            cost += max(_uv_cost(self.A[wk], self.A[wd], *p, *self.suv[wk]), 0.0)
-                if best is None or cost < best[0]:
-                    best = (cost, keep, p)
-            return None if best is None else (best[0] + base, best[1], best[2])
         if self.has_uv:
             u = [i + j for i, j in zip(self.A[self.vw[a]], self.A[self.vw[b]])]
             w = u[18]
@@ -371,6 +463,45 @@ class _Mesh:
                 q[7] += u[7] - (g1 * d0 + h1 * e0) / w
                 q[8] += u[8] - (g2 * d0 + h2 * e0) / w
                 q[9] += u[9] - (d0 * d0 + e0 * e0) / w
+        return q
+
+    def alternatives(self, a, b):
+        """Like ``evaluate``, but the midpoint and both ends, for a collapse whose best position
+        the guard refused.  Empty if a or b is not free: then there is no choice."""
+        if self.status[a] or self.status[b]:
+            return []
+        q = self._free_quadric(a, b)
+        pa, pb = self.pos[a], self.pos[b]
+        dx, dy, dz = pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]
+        l2 = dx * dx + dy * dy + dz * dz
+        mid = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2)
+        return [(max(_quad(q, *c), 0.0) + SHAPE_WEIGHT * l2 * l2, a, c) for c in (mid, pa, pb)]
+
+    def evaluate(self, a, b):
+        """(cost, keep, position) of the best collapse of edge a-b, or None if none is allowed."""
+        sa, sb = self.status[a], self.status[b]
+        if sa and sb and (b not in self.fn[a] or (sa == CORNER and sb == CORNER)):
+            return None
+        pa, pb = self.pos[a], self.pos[b]
+        dx, dy, dz = pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]
+        l2 = dx * dx + dy * dy + dz * dz
+        base = SHAPE_WEIGHT * l2 * l2
+        if sa or sb:
+            q = [i + j for i, j in zip(self.Q[a], self.Q[b])]
+            best = None
+            for keep, drop in ((a, b), (b, a)):
+                if self.status[drop] > self.status[keep] or self.status[drop] == CORNER:
+                    continue
+                p = self.pos[keep]
+                cost = max(_quad(q, *p), 0.0)
+                if self.has_uv:
+                    for wk, wd in self._wedge_pairs(keep, drop):
+                        if self.A[wk][18] + self.A[wd][18] > 0:
+                            cost += max(_uv_cost(self.A[wk], self.A[wd], *p, *self.suv[wk]), 0.0)
+                if best is None or cost < best[0]:
+                    best = (cost, keep, p)
+            return None if best is None else (best[0] + base, best[1], best[2])
+        q = self._free_quadric(a, b)
         mid = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2)
         p = _minimise(q, *mid)
         if p is not None:
@@ -499,6 +630,7 @@ class _Mesh:
             self.fn[drop] = []
         self.version[keep] += 1
         self.version[drop] += 1
+        return dead
 
     def neighbours(self, v):
         return sorted({x for f in self.vf[v] for x in self.F[f] if x != v})
@@ -508,7 +640,7 @@ class _Mesh:
                        for f, t in enumerate(self.F) if self.alive[f] for i in range(3)})
 
 
-def _reduce(m: _Mesh, target: int) -> int:
+def _reduce(m: _Mesh, target: int, guard: _Guard | None = None) -> int:
     """Collapse edges, cheapest first, until ``target`` faces or nothing is allowed any more."""
     done = 0
     todo = m.edges
@@ -520,7 +652,7 @@ def _reduce(m: _Mesh, target: int) -> int:
             if r is not None:
                 heap.append((r[0], a, b, ver[a], ver[b], 1.0, r[1], r[2]))
         heapq.heapify(heap)
-        before = done
+        before, retried = done, set()
         while heap and m.nfaces > target:
             cost, a, b, va, vb, paid, keep, p = heapq.heappop(heap)
             if ver[a] != va or ver[b] != vb:
@@ -532,7 +664,15 @@ def _reduce(m: _Mesh, target: int) -> int:
             if factor > paid * 1.0001:           # badly shaped: try again at a higher price
                 heapq.heappush(heap, (cost * factor / paid, a, b, va, vb, factor, keep, p))
                 continue
-            m.collapse(keep, drop, p)
+            if guard is not None and not guard.allows(keep, drop, p):
+                if (a, b, va, vb) not in retried:
+                    retried.add((a, b, va, vb))
+                    for r in m.alternatives(a, b):
+                        heapq.heappush(heap, (r[0], a, b, va, vb, 1.0, r[1], r[2]))
+                continue
+            dead = m.collapse(keep, drop, p)
+            if guard is not None:
+                guard.update(keep, drop, dead)
             done += 1
             for x in m.neighbours(keep):
                 i, j = (x, keep) if x < keep else (keep, x)
@@ -549,7 +689,7 @@ def _reduce(m: _Mesh, target: int) -> int:
 # Public API
 # --------------------------------------------------------------------------
 
-def decimate(V, F, UV, MAT, target, flat_materials=(), *, min_height: float = 4e-5):
+def decimate(V, F, UV, MAT, target, flat_materials=(), *, min_height: float = 4e-5, guard: bool = True):
     """Reduce a cleaned triangle mesh to at most ``target`` faces (contract section 5a).
 
     V (n, 3), F (m, 3), UV (m, 3, 2) per face corner or None (NaN = face without UV),
@@ -559,26 +699,58 @@ def decimate(V, F, UV, MAT, target, flat_materials=(), *, min_height: float = 4e
     their faces get UV (0, 0).  ``min_height``: smallest triangle height that a collapse may
     produce, relative to the bounding box diagonal (keep it above the weld epsilon).
 
+    If the result has more pairs of intersecting faces than the input, the pass it came from is
+    repeated with a guard against new ones.  That result replaces the first one if it has fewer
+    such pairs and either reaches the target or has no more faces than the first one; a guarded
+    pass never gives up UVs that the first one kept.  ``guard=False`` leaves out the count and
+    the second run, for a trial where only the number of faces matters.
+
     Returns ``(V2, F2, UV2, MAT2, info)``; faces keep their order and their first corner.
     ``info``: faces_before, faces_after, collapses, limited (True if the target was not reached),
-    released_uv_faces (faces of the result whose UVs the second pass gave up).
+    released_uv_faces (faces of the result whose UVs the second pass gave up), guarded (None: no
+    guard was needed, True: the guarded result was kept, False: it was not good enough),
+    intersections_before, intersections_after (pairs, None if not counted).
     """
     V = np.asarray(V, dtype=np.float64)
     F = np.asarray(F, dtype=np.int64)
     UV = None if UV is None else np.asarray(UV, dtype=np.float64)
     MAT = np.full(len(F), -1, dtype=np.int64) if MAT is None else np.asarray(MAT, dtype=np.int64)
-    best = _decimate(V, F, UV, MAT, int(target), float(min_height))
+    target, min_height, used = int(target), float(min_height), UV
+    best = _decimate(V, F, UV, MAT, target, min_height)
     if best[4]["limited"] and UV is not None:
         flat_ids = np.array(sorted({int(k) for k in flat_materials} | {-1}), dtype=np.int64)
         flat = np.isin(MAT, flat_ids)
         if _has_inner_seam(F, UV, MAT, flat):
             released = UV.copy()
             released[flat] = 0.0
-            second = _decimate(V, F, released, MAT, int(target), float(min_height))
+            second = _decimate(V, F, released, MAT, target, min_height)
             if len(second[1]) < len(best[1]):    # otherwise the UVs would be lost for nothing
-                best = second
-                best[4]["released_uv_faces"] = int(np.isin(best[3], flat_ids).sum())
+                best, used = second, released
+    if guard and best[4]["collapses"]:
+        best = _without_new_cuts(V, F, used, MAT, target, min_height, best)
+    if used is not UV:
+        best[4]["released_uv_faces"] = int(np.isin(best[3], flat_ids).sum())
     return best
+
+
+def _without_new_cuts(V, F, UV, MAT, target, min_height, first):
+    """``first``, or the same pass with the guard if that has fewer intersections and is small enough."""
+    info = first[4]
+    after = info["intersections_after"] = len(intersect.intersecting_pairs(first[0], first[1]))
+    if not after:
+        return first
+    before = info["intersections_before"] = len(intersect.intersecting_pairs(V, F))
+    if after <= before:
+        return first
+    info["guarded"] = False
+    second = _decimate(V, F, UV, MAT, target, min_height, guarded=True)
+    if len(second[1]) > max(target, len(first[1])):
+        return first
+    left = len(intersect.intersecting_pairs(second[0], second[1]))
+    if left >= after:
+        return first
+    second[4].update(guarded=True, intersections_before=before, intersections_after=left)
+    return second
 
 
 def _has_inner_seam(F, UV, MAT, flat) -> bool:
@@ -587,10 +759,10 @@ def _has_inner_seam(F, UV, MAT, flat) -> bool:
     return bool(flat[order[start[kind == _UVSEAM]] // 3].any())
 
 
-def _decimate(V, F, UV, MAT, target, min_height):
+def _decimate(V, F, UV, MAT, target, min_height, guarded=False):
     """One pass that holds every feature line in place."""
     info = {"faces_before": int(len(F)), "faces_after": int(len(F)), "collapses": 0, "limited": False,
-            "released_uv_faces": 0}
+            "released_uv_faces": 0, "guarded": None, "intersections_before": None, "intersections_after": None}
     if len(F) <= target:
         return V.copy(), F.copy(), None if UV is None else UV.copy(), MAT.copy(), info
 
@@ -605,7 +777,7 @@ def _decimate(V, F, UV, MAT, target, min_height):
 
     P0 = (P - centre) / diag
     m = _Mesh(P0, Fu, UV, MAT, min_height)
-    info["collapses"] = _reduce(m, target)
+    info["collapses"] = _reduce(m, target, _Guard(m) if guarded else None)
 
     keep = np.nonzero(np.array(m.alive))[0]
     F2 = np.array([m.F[f] for f in keep.tolist()], dtype=np.int64)

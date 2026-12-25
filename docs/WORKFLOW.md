@@ -211,6 +211,7 @@ An error (`"ok": false`) stops the command and changes nothing. A warning lets y
 | `NO_UV` | unfold `--seams uv\|material\|parts`, edit-artwork, export | The model has no usable UVs: rerun `/prep`, or use `--seams auto` / turn artwork off. With `--seams parts` it only means stale or invalid UV data: rerun `/prep` |
 | `BAD_SETTING` | edit-artwork | Use a value within the range in the message |
 | `DECIMATE_LIMITED` (warning) | prep | Stopped above the target; the message says when `--drop-uv` would go further |
+| `DECIMATE_INTERSECTS` (warning) | prep | After the reduction more faces cut through each other than before; look at `work/preview_3d.png` and try a higher `--decimate` target |
 | `UV_RELEASED` (warning) | prep | UVs of untextured materials were given up; they keep their flat colour |
 | `UV_DROPPED` (warning) | prep | UVs and materials are gone (Blender or `--drop-uv`) |
 | `UV_SET_MISSING` (warning) | prep | The glTF file lacks the UVs its texture needs; those faces print blank. Export the model again with its UVs |

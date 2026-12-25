@@ -105,7 +105,7 @@ UNFOLD/
 │   ├── WORKFLOW.md         each command, reading results, handling errors
 │   ├── ARCHITECTURE.md     architecture, data flow, algorithms
 │   └── CONTRACT.md         contract between the scripts (source of truth)
-├── scripts/                headless Python: mesh_prep, unfold, pack_layout, render_preview, export_print, project, decimate, artwork
+├── scripts/                headless Python: mesh_prep, unfold, pack_layout, render_preview, export_print, project, decimate, intersect, artwork
 ├── .claude/
 │   ├── commands/           slash commands /new-model … /model-status
 │   ├── agents/             mesh-inspector, unfolder-optimizer, print-qa, assembly-guide
@@ -142,7 +142,7 @@ Script messages, printed text and Claude's replies are in English.
 
 - With `--decimate`, a model whose textured parts have many small UV charts may stop above the target unless `--drop-uv` is given (which loses the texture and colours).
 - With texture printing, faces without UVs stay blank, vertex colours are not printed, textures always repeat (glTF clamp and mirror modes are ignored), and images over 100 megapixels are not used.
-- Self-intersections created by decimation are not checked.
+- Decimation checks for faces that newly cut through each other and avoids them where it can (`DECIMATE_INTERSECTS` reports the rest), but surfaces that cross exactly along mesh edges are not found.
 
 ## Contributing
 
