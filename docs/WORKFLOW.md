@@ -40,7 +40,7 @@ Every command has the form `/command <name> …`. If a required parameter is mis
 
 ### `/new-model <name> <path_to_3d_file>`
 
-Creates `projects/<name>/`, copies the 3D file (plus the `.mtl` and textures for an OBJ) into `input/`, makes it read-only, and creates `state.json` with default settings.
+Creates `projects/<name>/`, copies the 3D file (plus every `.mtl` it names and their textures for an OBJ) into `input/`, makes it read-only, and creates `state.json` with default settings.
 
 - `PROJECT_EXISTS`: the name is taken. Pick another name or continue the existing project; nothing is deleted.
 - `UNSUPPORTED_FORMAT`: only `.obj`, `.stl`, `.glb`, `.gltf`, `.ply`, `.off` are accepted.

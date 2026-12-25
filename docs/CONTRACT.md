@@ -292,7 +292,7 @@ project.py qa <name>
 project.py show <name> <what> [<what> …]     # what: E012 | P003 | I2 | pairs | islands | folds
 ```
 - `show`: read-only lookup, so nobody needs `python -c` or jq. `{"items": […]}` with compact records and **no coordinates**: edge → id, kind, fold, angle_deg, length_mm, pair, override, cut_reason, islands; pair → id, edge, fold, angle_deg, length_mm, islands `[a, b]`, cut_reason (of its edge), flap `{island, hidden, flipped, height_mm, overlaps}` plus `auto_hidden: true` when set; island → id, number of faces, area_mm2, size_mm, pairs, neighbours `{island: [pair ids]}`, and page/x/y/w/h/rotation/locked when packed. `folds` lists only visible folds. Unknown ID → `ID_NOT_FOUND`. Lists are capped at 200 items with `"total"`.
-- `new`: fails with `PROJECT_EXISTS` if present. Copies the file (and for `.obj` its `.mtl`/textures if found), then `chmod a-w`. Companion files are copied only if their real path, after following symlinks, lies inside the folder of the source file.
+- `new`: fails with `PROJECT_EXISTS` if present. Copies the file (and for `.obj` its `.mtl`/textures if found), then `chmod a-w`. An `mtllib` line may name several files; `common.mtllib_files(folder, text) -> list[Path]` splits it for both `project.py new` and `mesh_prep`: the whole text if that is a file, otherwise quoted names and the longest runs of words that are files, left to right, unknown words skipped. For a material defined in several files of one line the first file wins. `mesh_prep` reads only files whose real path lies inside the project folder. Companion files are copied only if their real path, after following symlinks, lies inside the folder of the source file.
 - `seam`: builds the new state in memory, calls `unfold.run` with it; saves state only if it succeeds. Accepts a pair ID too and resolves it. `auto` removes the override.
 - `flap flip` toggles `flip_side`. `hide`/`show` set `hidden`. Then re-runs unfold. An entry back at `flip_side: false, hidden: false` is removed (default), except after `show` on a pair whose flap unfold.json marks `auto_hidden`: that entry is kept, because it is what keeps the flap visible.
 - `island`: starts from the current placement in `layout.json`. `--move X Y` sets the absolute lower-left corner on the sheet in mm. `--rotate` sets the absolute rotation, keeping the footprint centre when no `--move`. Saves the lock, re-runs pack.
@@ -335,6 +335,7 @@ emit_error(script, project, err) -> int
 cli(script, fn) -> wrapper turning UnfoldError into the protocol above
 paper_size(name) -> (w, h)
 printable_rect(paper, margin, furniture=True) -> (x0, y0, x1, y1)
+mtllib_files(folder, text) -> [Path]                      # files named by an OBJ `mtllib` line, see section 9 (`new`)
 polygon_union(polys) -> geometry                          # plain GEOS union, or one on a 1e-7 mm grid when the plain one lost area; use it for faces and flaps
 ```
 `local_edge` i joins face vertices i and (i+1)%3.
@@ -373,6 +374,6 @@ Functions `cube()`, `tetrahedron()`, `house()`, `l_shape()` return `(vertices, f
 | `tests/test_invariants.py`, `tests/conftest.py` | 7 |
 | `scripts/pack_layout.py` | 8 |
 | `scripts/render_preview.py`, `scripts/export_print.py`, `scripts/artwork.py`, `tests/test_artwork.py` | 9 |
-| `tests/test_qa_suggestions.py` | 1 |
+| `tests/test_qa_suggestions.py`, `tests/test_mtllib.py` | 1 |
 | `tests/test_seams_parts.py` | 6 |
 | `tests/test_pack_tidy.py` | 8 |

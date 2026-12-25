@@ -198,4 +198,3 @@ Background knowledge loaded when needed: `mesh-prep`, `unfold-engine` and `pack-
 
 - Adding a paper size: `common.PAPER_SIZES`, then the contract and tests.
 - A check for self-intersections after decimation.
-- Reading several material files named on one OBJ `mtllib` line.
