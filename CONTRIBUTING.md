@@ -2,6 +2,8 @@
 
 Thank you for your interest. This document is for people who want to change code, add features or report bugs.
 
+Contributions are accepted under the [MIT licence](LICENSE).
+
 ## Reporting bugs
 
 Open an issue with:
@@ -61,6 +63,9 @@ Never let the code and the contract drift apart silently.
 | `tests/test_bake.py` | Closest points on a surface, and baking the old look onto a reduced mesh |
 | `tests/test_qa_suggestions.py` | QA suggestions that can work, and pieces that are too thin |
 | `tests/test_seams_uv.py` | Cutting along UV seams and material boundaries |
+| `tests/test_seams_parts.py` | Cutting into whole, recognisable parts (`--seams parts`) |
+| `tests/test_pack_tidy.py` | Tidy pages for whole parts: pieces set straight, matching pieces kept together |
+| `tests/test_polygon_union.py` | The footprint of a piece keeps every face |
 | `tests/test_render_cache.py` | Cached page previews match a full redraw |
 | `tests/test_mtllib.py` | OBJ `mtllib` lines that name several material files |
 | `tests/test_guard.py` | The hook that blocks writes to `input/` |
@@ -75,8 +80,8 @@ The sample meshes in `tests/fixtures/` (cube, tetrahedron, house, l_shape) are g
 
 ## 3D models in the repo
 
-- `projects/*/work/` and `projects/*/output/` are ignored by `.gitignore` (they can be regenerated), except `projects/demo_l_shape/`, which is kept in full as an example.
-- Only commit 3D files you have the right to distribute (your own work, CC0, or a license that allows it), and state the source and license. Do not commit models extracted from games or commercial products.
+- `projects/*/work/` is ignored by `.gitignore` (it can be regenerated), except for `projects/demo_l_shape/`, which is kept in full as an example. `input/`, `state.json` and `output/` are tracked.
+- Only commit 3D files you have the right to distribute (your own work, CC0, or a license that allows it), and add the source and license to [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Do not commit models extracted from games or commercial products.
 
 ## Commits and pull requests
 
