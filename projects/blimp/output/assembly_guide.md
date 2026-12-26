@@ -2,132 +2,86 @@
 
 ## Overview
 
-- 9 pieces (islands) on 2 A4 pages, 158 glue seam pairs (`P001`-`P158`), model height 150.0 mm.
-- The open mesh consists of **8 separate bodies**: the airship envelope (assembled from `I1` on page 1 and `I2` on page 2) and 7 secondary bodies `I3`, `I4`, `I5`, `I6`, `I7`, `I8`, `I9`. `I1` and `I2` are one body split in two because of the paper size, so they must be glued back together (26 shared pairs).
-- `I3`, `I4`, `I5` are identical (906.7 mm² each); `I8` and `I9` are identical (315.0 mm² each). Identify them by the `I…` labels printed on the sheet.
-- Page 1: `I1`, `I3`, `I4`, `I6`, `I7`, `I8`, `I9`. Page 2: `I2`, `I5`.
-- Warnings from the data: `OPEN_MESH` (46 boundary edges, 6 open loops), so the model is not fully closed; `MULTIPLE_BODIES` (8 bodies). The data has **no seam pair connecting a secondary body to the airship envelope**, so there is no `P…` ID for the body-joining step (see the "Joining the bodies" section).
-- Glue flaps: 158 flaps, none hidden, none overlapping (`overlaps` empty). There are 36 pairs with a `flat` fold (angle under 3.0°), on `I3`, `I4`, `I5`.
+- 11 pieces (islands) on 4 A4 pages, 160 glue seam pairs, model height 150.0 mm (measured vertically, with the blimp in level flight and the engine assembly underneath).
+- The mesh consists of **8 separate bodies**: the airship envelope (`I1`, `I2`, `I3`, `I4`, 60 pairs) and 7 secondary bodies, `I5` to `I11` (100 pairs).
+- Page 1: `I2`, `I7`, `I10`. Page 2: `I1`, `I9`, `I11`. Page 3: `I3`, `I5`. Page 4: `I4`, `I6`, `I8`.
+- The mesh is open (46 boundary edges, 6 open loops), so the model is not fully closed.
+- The data has **no seam pair between a secondary body and the envelope**, so there is no `P…` ID for attaching them (see "Attaching the secondary bodies").
+- No glue flap is hidden and none overlaps.
 
 ## Preparation
 
-- Print at **100%** (Actual size) with "Fit to page" turned off. Measure the 50 mm ruler on every page; any deviation means the printer scaled the output, so print again.
-- Use 200 gsm paper for the whole set (between the 160-200 gsm of a small model and the 200-250 gsm of a model with many faces; the model is 150.0 mm tall, and the airship envelope is the largest sheet, 184.5 x 252.6 mm). For a stiffer envelope use 220-250 gsm for pages 1-2 of that body; keep the small secondary bodies at 160-200 gsm so they fold easily.
-- Cut along the solid black lines. Also cut the three free edges of each glue flap (thin light lines); the flap's base edge is a fold line.
-- Lightly score the fold lines with a dried-out pen or a blunt point, using a metal ruler, on the printed side, without cutting through the paper.
-- Glue: thick PVA white glue, applied thinly with a toothpick. Use tweezers for the short pairs: `P069` (1.2 mm), `P075`, `P085`, `P097`, `P099` (1.4 mm), and the 3.4 mm pairs of `I8`/`I9`.
-- Hold temporarily with small paper clips, or hold each edge for 10-15 seconds.
+- Print at **100%** (Actual size) with "Fit to page" off. Measure the 50 mm ruler on every page; any deviation means the printer scaled the output, so print again.
+- Paper: 200-220 gsm for the envelope (`I1` to `I4` have large flat faces); 160-200 gsm for the small bodies so they fold easily. `I1` shares page 2 with `I9` and `I11`, `I2` shares page 1 with `I7` and `I10`, and `I3`, `I4` share pages 3 and 4 with small pieces; if you want two weights, print those pages twice and cut each piece from the matching sheet.
+- Cut along the solid black lines and along the three free edges of each glue flap; the flap's base edge is a fold line.
+- Score the fold lines lightly on the printed side with a blunt point and a metal ruler.
+- Glue: thick PVA, applied thinly with a toothpick. Have tweezers for `P096`, `P100`, `P101`, `P070`, `P078` (2.3 mm) and `P089` (2.0 mm).
 
 ## Folding
 
-Do this before gluing, on each piece, **largest angles first**. Seen from the printed side: a **mountain fold** (dash-dot line) rises toward you, a **valley fold** (evenly dashed line) dips away. Also fold the base of the glue flaps. Figures from `show folds` (170 visible lines: 156 mountain, 14 valley):
+Fold everything on a piece before gluing it, largest angle first. Seen from the printed side, a **mountain fold** (dash-dot) rises toward you and a **valley fold** (even dashes) dips away. Also fold the base of each glue flap. There are 168 visible fold lines: 153 mountain, 15 valley.
 
-| Piece | Page | Mountain folds | Valley folds | Largest angle (mountain / valley) |
+| Piece | Page | Mountain | Valley | Largest angle (mountain / valley) |
 |---|---|---|---|---|
-| `I1` | 1 | 43 | 0 | 44.8° (`E031`) / none |
-| `I2` | 2 | 19 | 0 | 44.8° (`E016`) / none |
-| `I3` | 1 | 14 | 0 | 92.2° (`E533`) / none |
-| `I4` | 1 | 14 | 0 | 92.2° (`E384`) / none |
-| `I5` | 2 | 14 | 0 | 91.3° (`E418`) / none |
-| `I6` | 1 | 16 | 5 | 77.9° (`E179`) / 10.5° (`E267`) |
-| `I7` | 1 | 6 | 1 | 94.5° (`E215`) / 23.6° (`E272`) |
-| `I8` | 1 | 15 | 4 | 129.3° (`E308`) / 107.4° (`E322`) |
-| `I9` | 1 | 15 | 4 | 129.3° (`E210`) / 107.4° (`E237`) |
+| `I1` | 2 | 18 | 0 | 44.8° / none |
+| `I2` | 1 | 17 | 0 | 42.7° / none |
+| `I3` | 3 | 17 | 0 | 44.8° / none |
+| `I4` | 4 | 8 | 0 | 31.7° / none |
+| `I5` | 3 | 14 | 0 | 92.2° / none |
+| `I6` | 4 | 14 | 0 | 92.2° / none |
+| `I7` | 1 | 14 | 0 | 91.3° / none |
+| `I8` | 4 | 15 | 6 | 77.9° / 10.5° |
+| `I9` | 2 | 6 | 1 | 94.5° / 24.8° |
+| `I10` | 1 | 15 | 4 | 129.3° / 107.4° |
+| `I11` | 2 | 15 | 4 | 129.3° / 107.4° |
 
-- The airship envelope (`I1`, `I2`) has only mountain folds with small angles (a gentle curve): fold lightly, do not crease sharply.
-- `I8`, `I9` have angles of 107.4° and 129.3°: fold them really tight before gluing.
-- To see each line: `project.py show blimp folds`.
+The envelope folds are gentle curves: do not crease them sharply. `I10` and `I11` have very sharp folds (107.4° and 129.3°): fold them tight before gluing.
 
-## Gluing order
+## Glue order
 
-Build each body separately, the larger bodies first: the airship envelope, then `I3`, `I4`, `I5`, `I6`, `I7`, `I8`, `I9`. Within each body, glue the large fold angles first and leave the longest, straightest pair for last. Lengths are rounded to 0.1 mm. "Flap: I1" means the glue flap is on piece `I1`: apply glue to the flap and press it onto the edge of the pair.
+"flap `I1`" means the glue flap is on piece `I1`: put glue on that flap and press it onto the matching edge. All envelope seams are mountain folds.
 
-### A. Airship envelope
+### A. Envelope
 
-**A1. Close `I1` on its own** (24 pairs, all flaps on `I1`, all mountain folds):
-1. `P004`, `P030`, `P033`, `P034`: 27.8 mm, 44.8°.
-2. `P003`, `P012`, `P023`, `P052`: 24.9 mm, 42.7°.
-3. `P017`, `P027`: 20.0 mm, 36.0°.
-4. `P046`: 23.3 mm, 32.5°.
-5. `P018`, `P022`: 11.2 mm, 31.7°.
-6. `P047`, `P056`: 8.1 mm, 25.0°.
-7. `P029`: 20.7 mm, 18.1°.
-8. `P053`, `P055`: 11.3 mm, 16.6°; `P057`: 15.7 mm, 16.6°.
-9. `P011`, `P024`, `P040`, `P051`: 27.1 mm, 12.6°.
-10. `P041`: 29.3 mm, 11.1°.
-
-**A2. Close `I2` on its own** (8 pairs, flaps on `I2`, mountain folds):
-11. `P005`, `P035`: 27.8 mm, 44.8°.
-12. `P021`, `P036`, `P045`: 24.9 mm, 42.7°.
-13. `P015`: 20.7 mm, 18.1°.
-14. `P037`: 27.1 mm, 12.6°.
-15. `P006`: 29.3 mm, 11.1°.
-
-**A3. Join `I1` to `I2`** (26 pairs, `I1` to `I2`, all mountain folds). Glue in this order; the flap is on the piece named in parentheses:
-16. `P001`, `P002`, `P007` (flap `I2`), `P010` (flap `I1`): 27.8 mm, 44.8°.
-17. `P014` (flap `I2`); `P008`, `P025`, `P031`, `P038`, `P049` (flap `I1`): 24.9 mm, 42.7°.
-18. `P013`, `P019`, `P028`, `P032`: flap `I2`, 20.0 mm, 36.0°.
-19. `P044` (flap `I2`), `P050` (flap `I1`): 23.3 mm, 32.5°.
-20. `P016`, `P020`, `P058`: flap `I2`, 11.2 mm, 31.7°.
-21. `P042` (flap `I2`); `P043`, `P048`, `P054` (flap `I1`): 8.1 mm, 25.0°.
-22. `P039`: flap `I2`, 20.7 mm, 24.8°.
-23. `P026`: flap `I1`, 27.1 mm, 12.6°.
-24. `P009`: flap `I1`, 29.3 mm, 11.1°. This is the **last glue seam of the envelope** (see "Last glue seam").
+1. **Close `I1` on itself** (flap `I1`): `P005`, `P025`, `P035` (47.5 mm); `P021`, `P036` (42.5 mm); `P019`, `P022` (34.1 mm); `P040` (39.8 mm); `P020` (19.2 mm).
+2. **Add `I3` to `I1`**, flap `I3`: `P008` (47.5 mm); `P031`, `P044` (42.5 mm); `P032` (34.1 mm); `P051` (39.8 mm); `P048` (13.8 mm).
+3. Finish the `I1`-`I3` join, flap `I1`: `P009` (47.5 mm), `P045` (46.3 mm), `P059` (19.2 mm).
+4. **Close `I3` on itself** (flap `I3`): `P010` (47.5 mm); `P006`, `P054` (42.5 mm); `P050`, `P056` (39.8 mm); `P055` (13.8 mm); `P052` (35.4 mm); `P007` (46.3 mm).
+5. **Close `I2` on itself** (flap `I2`): `P024`, `P033` (47.5 mm); `P043`, `P046` (39.8 mm); `P041` (13.8 mm); `P049`, `P028` (35.4 mm); `P011` (46.3 mm).
+6. **Add `I2` to `I3`**, flap `I2`: `P013`, `P029` (42.5 mm); `P026` (34.1 mm); `P053` (39.8 mm); `P047`, `P128` (19.2 mm).
+7. Flap `I3`: `P012`, `P030` (47.5 mm).
+8. **Join `I2` to `I1`**: `P037` (42.5 mm, flap `I1`), `P038` (39.8 mm, flap `I1`), `P042` (13.8 mm, flap `I2`).
+9. **Add `I4` to `I1`**, flap `I1`: `P001`, `P002` (47.5 mm); `P015` (42.5 mm); `P014` (34.1 mm); `P016` (19.2 mm).
+10. Flap `I4`: `P057`, `P058` (26.7 mm).
+11. **Join `I4` to `I3`**: `P027` (19.2 mm, flap `I4`).
+12. **Join `I4` to `I2`**, flap `I2`: `P017` (34.1 mm), `P018` (19.2 mm).
+13. Flap `I4`: `P004`, `P034` (47.5 mm); `P003` (42.5 mm); `P023` (19.2 mm).
+14. Last envelope seam: `P039` (46.3 mm, flap `I4`), see "Last glued edge".
 
 ### B. Secondary bodies
 
-**B1. `I3`** (18 pairs, flaps on `I3`; page 1):
-25. Mountain folds close to 90°: `P155` (5.6 mm, 92.2°); `P157`, `P158` (7.9 mm, 91.2°); `P154` (9.4 mm, 90.2°); `P145`, `P149` (5.6 mm, 87.3°).
-26. `flat` pairs (angle under 3.0°), from short to long: `P153` (4.8 mm), `P152` (6.9 mm), `P140`, `P142` (7.3 mm), `P141`, `P143` (7.5 mm), `P156` (7.9 mm), `P146`, `P148` (8.7 mm), `P147`, `P151` (8.8 mm).
-27. Last, `P150` (10.5 mm, flat).
+Build each one on its own. All flaps are on the piece being built. Glue the sharp folds first and leave the last-named pair to the end.
 
-**B2. `I4`** (18 pairs, flaps on `I4`; page 1):
-28. Mountain folds: `P112` (5.6 mm, 92.2°); `P109`, `P110` (7.9 mm, 91.2°); `P121` (9.4 mm, 90.2°); `P125`, `P126` (5.6 mm, 87.3°).
-29. `flat` pairs: `P117`, `P118` (4.8 mm), `P122` (6.9 mm), `P105` (7.3 mm), `P106`, `P115` (7.5 mm), `P116` (7.9 mm), `P113` (8.5 mm), `P107`, `P114` (8.7 mm), `P111` (8.8 mm).
-30. Last, `P108` (8.8 mm, flat; as long as `P111`, the longest in the `flat` group of `I4`).
+15. **`I5`** (page 3). Mountain: `P156` (9.6 mm); `P159`, `P160` (13.5 mm); `P155` (16.1 mm); `P147`, `P151` (9.6 mm). Then the nearly flat pairs: `P154`, `P157` (8.2 mm); `P153` (11.7 mm); `P143`, `P145` (12.5 mm); `P144`, `P146` (12.8 mm); `P158` (13.5 mm); `P148`, `P150` (14.8 mm). Last: `P149`, `P152` (15.0 mm).
+16. **`I6`** (page 4). Mountain: `P121` (9.6 mm); `P112` (13.4 mm); `P111` (13.5 mm); `P120` (16.1 mm); `P126`, `P127` (9.6 mm). Nearly flat: `P119` (8.2 mm); `P118` (11.7 mm); `P106`, `P107` (12.5 mm); `P108`, `P116` (12.8 mm); `P114`, `P117` (13.5 mm); `P109`, `P115` (14.8 mm). Last: `P110`, `P113` (15.0 mm).
+17. **`I7`** (page 1). Mountain: `P134`, `P142` (9.6 mm); `P133`, `P141` (13.5 mm); `P137`, `P138` (9.6 mm). Nearly flat: `P135` (8.2 mm); `P136`, `P140` (11.7 mm); `P124` (12.5 mm); `P122`, `P125` (12.8 mm); `P139` (13.5 mm); `P129`, `P130` (14.8 mm); `P131`, `P132` (15.0 mm). Last: `P123` (16.2 mm).
+18. **`I8`** (page 4), all mountain: `P087` (9.8 mm); `P062` (14.8 mm); `P061`, `P082` (6.6 mm); `P060`, `P063` (16.5 mm); `P068` (10.0 mm). Last: `P071`, `P084` (22.9 mm).
+19. **`I9`** (page 2): `P073` (27.0 mm), `P088` (25.7 mm), `P089` (2.0 mm, **valley**), `P072` (25.7 mm). Last: `P083` (27.0 mm).
+20. **`I10`** (page 1). `P097`, `P098`, `P099` (8.2 mm, mountain); `P103`, `P104`, `P105` (5.8 mm, **valley**); `P102` (14.7 mm); `P091`, `P092` (6.1 mm); `P096`, `P100`, `P101` (2.3 mm, **valley**). Last: `P090`, `P093`, `P094`, `P095` (16.3 mm, mountain).
+21. **`I11`** (page 2). `P075`, `P076`, `P077` (8.2 mm, mountain); `P079`, `P080`, `P085`, `P086` (5.8 mm, **valley**); `P081` (14.7 mm); `P064`, `P065` (6.1 mm); `P070`, `P078` (2.3 mm, **valley**). Last: `P066`, `P067`, `P069`, `P074` (16.3 mm, mountain).
 
-**B3. `I5`** (18 pairs, flaps on `I5`; page 2):
-31. Mountain folds: `P132`, `P139` (5.6 mm, 92.2°); `P131`, `P138` (7.9 mm, 91.2°); `P144` (9.4 mm, 90.2°); `P135` (5.6 mm, 87.3°).
-32. `flat` pairs: `P133`, `P137` (4.8 mm), `P134` (6.9 mm), `P119` (7.3 mm), `P120`, `P124` (7.5 mm), `P123` (8.5 mm), `P127`, `P128` (8.7 mm), `P129`, `P130` (8.8 mm).
-33. Last, `P136` (10.5 mm, flat).
+### Attaching the secondary bodies
 
-**B4. `I6`** (9 pairs, flaps on `I6`; page 1):
-34. `P079` (5.7 mm, mountain 65.5°); `P061` (8.7 mm, mountain 50.8°); `P086` (9.1 mm, mountain 49.5°); `P060`, `P081` (3.9 mm, mountain 46.5°); `P059` (7.0 mm, mountain 43.5°); `P065` (6.2 mm, **valley** 6.8°).
-35. Last, `P068`, `P082` (13.4 mm, mountain 46.5°).
+22. After the envelope is closed, use `work/preview_3d.png` to see where each secondary body sits (the engine assembly goes underneath, the fins at the tail) and glue it along the contact edge. There are no `P…` IDs for these joins.
 
-**B5. `I7`** (5 pairs, flaps on `I7`; page 1):
-36. `P080`, `P087` (15.1 mm, mountain 92.5°); `P069` (1.2 mm, mountain 42.7°, use tweezers); `P070` (10.8 mm, **valley** 24.8°).
-37. Last, `P088` (15.1 mm, mountain 87.5°).
+## Last glued edge
 
-**B6. `I8`** (16 pairs, flaps on `I8`; page 1):
-38. `P094`, `P095`, `P096`: 4.8 mm, mountain 129.3°.
-39. `P101`, `P102`, `P103`, `P104`: 3.4 mm, **valley** 107.4°.
-40. `P091`, `P092`, `P093`: 9.5 mm, mountain 71.6°; `P100`: 8.6 mm, mountain 68.8°.
-41. `P089`: 3.6 mm, mountain 46.2°; `P090`: 3.4 mm, mountain 42.3°; `P097`, `P099`: 1.4 mm, **valley** 37.8°.
-42. Last, `P098` (9.5 mm, mountain 71.6°).
-
-**B7. `I9`** (16 pairs, flaps on `I9`; page 1):
-43. `P067`, `P072`, `P073`: 4.8 mm, mountain 129.3°.
-44. `P076`, `P077`, `P083`, `P084`: 3.4 mm, **valley** 107.4°.
-45. `P063`, `P064`, `P066`, `P071`: 9.5 mm, mountain 71.6°; `P078`: 8.6 mm, mountain 68.8°.
-46. `P062`: 3.6 mm, mountain 46.2°; `P075`, `P085`: 1.4 mm, **valley** 37.8°.
-47. Last, `P074` (9.5 mm, mountain 71.6°).
-
-### Joining the bodies
-
-48. The data has no seam pair between the bodies (the `neighbours` of `I3`-`I9` are empty), so the attachment points have no `P…` ID and no shared flap. Once the envelope is closed (step 24), look at `work/preview_3d.png` to see which secondary body attaches where, then attach each body with glue along the contact edge. Follow the preview image only; do not guess the position.
-
-## Last glue seam
-
-- The last seam of the whole model is **`P009`** (pair `I1`-`I2`, 29.3 mm, mountain fold 11.1°, flap on `I1`). Why: it is the longest pair (29.3 mm, equal to `P006` and `P041`), the fold angle is only 11.1° so the two edges are nearly flat, the glue flap is clearly exposed and easy to press with a finger; it joins the two sheets, so it sits on the outside and you do not need to reach into the inner cavity.
-- The mesh is open and has 8 bodies, and the data gives no information about a "belly" or "back". Before gluing, look at the `P009` label on the printout and at `work/preview_3d.png` to be sure it is on the belly or back side, not inside a cavity covered by a secondary body. If it is covered, switch to `P041` (`I1`, 29.3 mm, 11.1°) or `P006` (`I2`, 29.3 mm, 11.1°) and glue `P009` earlier.
-- Secondary bodies attach to the envelope **after** `P009` is glued; if a secondary body would cover `P009`, glue `P009` first.
+`P039` joins `I4` to `I2` (46.3 mm, mountain 12.6°, flap on `I4`). It is long, straight and nearly flat, on the outside of the envelope, so you can press it from outside without reaching in. The data does not say which side of the blimp it faces: find the `P039` label on the print before you start, and if a secondary body would cover it, attach that body afterwards.
 
 ## Tips
 
-- Dry fit (no glue) one pair in each angle group to see which way the glue flap folds.
-- For `I3`, `I4`, `I5`: `flat` pairs join two faces that are almost coplanar, so the glue flap lies flat like a strip; press with the edge of a ruler and do not apply thick glue.
-- For `I8`, `I9`: the 1.4 mm and 3.4 mm pairs leave almost no room for glue; dab with the tip of a toothpick, do not use a stick.
-- `I1` and `I2` are printed on two different pages: cut out both before gluing step A3, and match the `P…` labels on both sides of the edge.
-- Boundary edges (no pair) have no glue flap; there is nothing to glue.
-- To look up a pair again: `project.py show blimp P009`.
+- Dry fit each envelope piece before gluing: the curved seams come together one short section at a time.
+- `I5`, `I6` and `I7` have long thin strips: cut them last within each outline and handle them flat.
+- One side of `P097`, `P101` and `P104` on `I10` has no printed label (no room); match it by the labelled side and the outline.
+- Some envelope flaps in narrow V-shaped cuts (for example `P005`, `P025`, `P036`, `P010`) are only 2.6 mm tall: cut them carefully and use little glue.
+- To look up a pair: `project.py show blimp P039`.

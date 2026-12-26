@@ -21,16 +21,15 @@ Pieces by page:
 
 The data shows three separate clusters (no seam pair connects one cluster to another):
 
-- **Cluster A**: I1, I2, I3, I5, I6. I1 is the large body (43 faces, 28533.7 mm²).
-- **Cluster B**: I4, I7 (the second body), joined by 12 seam pairs P102 to P113.
+- **Cluster A** (body): I1, I2, I3, I5, I6. I1 is the large body (43 faces, 28533.7 mm²).
+- **Cluster B** (lid and rim): I4, I7, joined by 12 seam pairs P102 to P113. It sits on top of I5 and hides it; no seam pair joins it to the body (see step 14).
 - **I8**: the ring tab, 72 faces, 691.2 mm², with no seam pair to any other piece.
 
 Warnings to know about:
 
 - `UV_DROPPED`: the printout has no colour or texture, only cut and fold lines.
-- `NON_MANIFOLD` / `NON_MANIFOLD_LEFTOVER`: 25 pairs between I2 and I5 (P053 to P079, except P066 and P070, which belong to I7) lie in the non-manifold edge area on the lid. The pairs are small (8.7 to 9.1 mm); glue them one at a time.
+- `NON_MANIFOLD` / `NON_MANIFOLD_LEFTOVER`: 25 pairs between I2 and I5 (P053 to P079, except P066 and P070, which belong to I7) lie on the ring where the shoulder, the disc I5 and the rim meet. Three faces share each of these edges, and only two can be paired: I2 with I5. The third always belongs to I7, so the lower edge of I7 has no flap and no pair ID. The pairs are small (8.7 to 9.1 mm, and P065 only 0.4 mm); glue them one at a time.
 - I8 consists of many very small triangles (see the Tips section). You can leave the ring tab out.
-- `project.py status` reports that some preview PNGs are older than `unfold.json`. This does not affect the PDF/SVG in `output/`, but run `/pack beercan` and then `/qa beercan` again if you need fresh preview images.
 
 ## Preparation
 
@@ -76,16 +75,17 @@ Start with I1 because it has the largest area (28533.7 mm²). Then add the neigh
 9. **Attach I6 to I3, flaps on I6**: 6 pairs. P153 (16.1 mm, flat 1.7°); P177 (11.1 mm, valley 11.7°); P200 (10.3 mm, valley 12.5°); P154 (9.5 mm, flat 1.5°); P176, P199 (6.9 mm, mountain 50.5° and 50.9°).
 10. **Last glue seam of cluster A: P022** (see the next section).
 
-**Cluster B (second body)**
+**Cluster B (lid and rim)**
 
 11. **I7 self-glue** (flaps on I7): 24 pairs, angles 29.9 to 75.8°. P093 to P101 (17.7 mm); P080, P082, P083, P085, P086, P088, P090, P091, P092 (17.6 mm); P089 (17.4 mm); P081, P087 (10.8 mm); P084 (8.2 mm); P066 (5.7 mm); P070 (5.5 mm).
 12. **I4 self-glue** (flaps on I4): 22 pairs, angles 15.0 to 130.3°. P133 (23.2 mm); P128, P132, P135 (19.7 mm); P129, P134 (19.1 mm); P115, P116, P118, P119, P120, P122, P124, P125, P126 (16.6 mm); P130, P131 (15.5 mm); P114 (9.2 mm); P117 (8.2 mm); P127 (5.2 mm); P121, P123 (2.5 mm, flap 1.5 mm high, use a dot of glue).
 13. **Attach I7 to I4** (flaps on I7): 12 pairs of 16.6 mm, angle 100.5° (close to 90°, easy to fit): P102 to P113. Glue them one after another around the ring; glue P113 last.
+14. **Set the lid on the body** (after P022 is closed). The free lower edge of I7 follows the outline of I5, but there are no flaps or pair IDs here. Test the fit dry, then put glue on top of I5 and a thin line along the free edge of I7, and press down. In the model the lid surface of I4 passes slightly through I5; on paper it rests on it. If it holds the rim up, cut an opening in the middle of I5 and glue around the edge only.
 
 **Ring tab (optional)**
 
-14. **I8 self-glue** (flaps on I8): 37 pairs, angles 16.9 to 176.0°. Glue the long pairs first: P224, P226 (21.9 mm); P214 (19.0 mm); P237 (18.7 mm); P209 (10.1 mm); P227 (9.0 mm); P216 (8.1 mm); P225, P244 (7.3 mm); P223 (6.1 mm); the remaining pairs are 5.5 mm or less. Eight pairs have flaps under 2 mm high: P222, P228, P230, P231, P232, P241, P242, P243: use a dot of gel glue and do not use the flaps.
-15. I8 has no seam pair to any other piece. Attach it to the can by eye (a dot of glue); there is no pair ID to guide you.
+15. **I8 self-glue** (flaps on I8): 37 pairs, angles 16.9 to 176.0°. Glue the long pairs first: P224, P226 (21.9 mm); P214 (19.0 mm); P237 (18.7 mm); P209 (10.1 mm); P227 (9.0 mm); P216 (8.1 mm); P225, P244 (7.3 mm); P223 (6.1 mm); then the short ones: P210 (5.5 mm), P213 (5.2 mm), P218 (5.2 mm), P219 (5.0 mm), P234 (5.0 mm), P221 (4.8 mm), P233 (4.8 mm), P240 (4.5 mm), P229 (4.3 mm), P212 (4.1 mm), P220 (4.1 mm), P211 (3.9 mm), P235 (3.8 mm), P217 (3.8 mm), P238 (3.8 mm), P208 (3.5 mm), P215 (3.4 mm), P239 (3.4 mm), P236 (3.3 mm), P228 (2.8 mm), P232 (2.7 mm), P230 (2.2 mm), P231 (1.9 mm), P242 (1.8 mm), P243 (1.4 mm), P241 (1.2 mm), P222 (1.2 mm). Eight pairs have flaps under 2 mm high: P222, P228, P230, P231, P232, P241, P242, P243: use a dot of gel glue and do not use the flaps.
+16. I8 has no seam pair to any other piece. Attach it on top of the lid by eye (a dot of glue); there is no pair ID to guide you.
 
 ## Last glue seam
 
@@ -102,8 +102,9 @@ If the gap is too narrow to reach I5/I6 while gluing, glue those pairs before ap
 ## Tips
 
 - Dry fit each group of pairs before applying glue. For I3 (128 faces) and I7 (85 faces), glue in small clusters and wait for the glue to tack before gluing the next cluster.
-- Flaps shorter than 3 mm (P121, P123 on I4 and the small pairs on I8) do not give enough gluing area; use a small dot of gel glue.
+- Very low flaps (P065 0.2 mm on I2, P101 2.6 mm on I7, P121 1.5 mm on I4, P123 1.5 mm on I4, P154 2.0 mm on I6, P168 2.0 mm on I3, P202 1.4 mm on I6, and most pairs on I8) do not give enough gluing area; use a small dot of gel glue.
 - **Ring tab I8**: 72 faces covering only 691.2 mm² (75.1 x 45.6 mm), with glue flaps under 2 mm high in many places. If you are not patient enough you can leave the ring tab out; the can is still complete because I8 is not connected to any piece. If you make it, use 160 gsm paper, tweezers and gel glue, and glue the long pairs first.
-- The non-manifold edges on the lid (25 I2–I5 pairs: P053 to P079, except P066, P070) stack several creases at the same 55.6° angle; fold evenly and avoid pressing hard, which would crumple I5.
+- On I8, 23 pairs have their ID printed on one side only, because there was no room for the second label: P208, P209, P210, P212, P218, P219, P220, P221, P222, P223, P224, P225, P228, P229, P231, P232, P233, P234, P235, P240, P241, P242, P243. Match these by elimination.
+- The non-manifold edges under the rim (25 I2–I5 pairs: P053 to P079, except P066, P070) stack several creases at the same 55.6° angle; fold evenly and avoid pressing hard, which would crumple I5.
 - After printing, measure the 50 mm ruler on every page; if it is off, the pieces will not match at long seams such as P014 and P022.
 - Glue on a flat table over baking paper; wipe off excess glue immediately, because the printout has no texture and glue marks show easily.
