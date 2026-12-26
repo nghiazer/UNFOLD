@@ -3,192 +3,202 @@
 ## Overview
 
 - Model: Spot the cow (CC0, Keenan Crane), reduced to 400 faces, 150 mm tall.
-- 5 pieces (I1 to I5) on 5 A4 pages; 205 glue seam pairs, each pair with exactly one glue flap (5 mm wide, none hidden).
-- Use only the codes on the printout: pair IDs (`P…`) and piece IDs (`I…`). The printout has no edge codes (`E…`).
-- 71 pairs join two different pieces (each pair listed in the tables); 134 pairs lie within the same piece (grouped into clusters).
+- 4 pieces (I1 to I4) on 4 A4 pages; 204 seam pairs, each with exactly one glue flap (5 mm wide or lower where space is tight, none hidden).
+- Follow the codes on the printout: pair IDs (`P…`) and piece IDs (`I…`). The same pair ID marks the two edges that are glued together.
+- 89 pairs join two different pieces; 115 pairs close up a single piece on itself.
+- The pattern data does not say which body part a piece forms, so this guide uses piece IDs only.
 
-| Piece | Page | Faces | Area (mm²) | Adjacent to (shared pairs) |
-|---|---|---|---|---|
-| I2 | 1 | 76 | 10848.6 | I1 (17), I5 (12), I3 (17) |
-| I3 | 2 | 67 | 9839.4 | I2 (17), I4 (12) |
-| I4 | 3 | 114 | 9468.2 | I3 (12) |
-| I1 | 4 | 120 | 11034.8 | I5 (13), I2 (17) |
-| I5 | 5 | 23 | 3609.4 | I1 (13), I2 (12) |
-
-Piece graph (from the neighbour data): I4 is adjacent only to I3; I3 is adjacent to I2 and I4; I2 is adjacent to I1, I3, I5; I1 is adjacent to I2 and I5; I5 is adjacent to I1 and I2. The closed loop I1, I2, I5 is the body itself; I3 then I4 is a long branch toward the head.
-
-Naming of body parts in this guide: the piece data does not record body part names, so the part names are only hints from the shape (I4 is a dead-end branch with many small clusters dense with edges: head, horns, ears). **The piece IDs and pair IDs printed on the paper are always the authority**; if a part name does not match the model you are holding, follow the IDs.
+| Piece | Page | Faces | Area (mm²) | Joins to (number of pairs) | Pairs within the piece |
+|---|---|---|---|---|---|
+| I1 | 1 | 134 | 14515.8 | I2 (23), I3 (30), I4 (23) | 30 |
+| I2 | 2 | 140 | 13630.7 | I1 (23), I3 (1), I4 (6) | 56 |
+| I3 | 3 | 91 | 11862.0 | I1 (30), I2 (1), I4 (6) | 28 |
+| I4 | 4 | 35 | 4258.4 | I1 (23), I2 (6), I3 (6) | 1 |
 
 ## Preparation
 
-- Paper: 200 gsm (about 190–220 gsm). The model is 150 mm tall with many small faces and narrow glue flaps, so do not use paper thicker than 220 gsm because it is hard to fold and hard to roll the legs and horns; paper under 160 gsm bends easily when many edges are glued.
-- Print at **100%** (Actual size) with Fit to page turned off. Measure the 50 mm ruler on every page; any deviation means the printer scaled the output, so print again.
-- Cut line: solid line. Mountain fold: dash-dot line. Valley fold: evenly dashed line. Glue flap (cut along outline): thin light line, cut along that line.
-- Cut out the 5 pieces along the solid line, keeping the glue flaps. Cut all three free edges of each glue flap.
-- Lightly score every fold line (mountain, valley, and the base edge of the glue flaps) with a dried-out ballpoint pen or a blunt needle and a ruler, scoring on the printed side, without cutting through the paper.
-- Glue: gel paper glue or thick PVA, applied with a toothpick/small brush, thinly on the glue flap; glue stick only for wide flaps. Quick tack for narrow flaps: use a small clip or tweezers and hold 10–15 seconds.
-- Tools: tweezers, toothpicks, round sticks (chopsticks, pencils) for rolling the legs and horns, small paper clips.
+- Paper: 160–200 gsm. The model is small (150 mm) with many narrow faces, so heavier paper is hard to shape.
+- Print at **100%** (Actual size) with Fit to page off. Measure the 50 mm ruler; if it is not 50 mm, the printer scaled the page, so print again.
+- Lines: cut = solid; mountain fold = dash-dot; valley fold = even dashes; glue flap = thin light outline (cut along it).
+- Score every mountain fold, valley fold and flap base with a dry ballpoint or blunt needle and a ruler **before** cutting out the pieces, while the sheet is still whole.
+- Cut out each piece along the solid lines and flap outlines. The pieces have deep notches and thin points: use a sharp craft knife or small scissors and turn the paper, not the blade.
+- Glue: thick PVA or gel paper glue, a thin film applied with a toothpick. Have tweezers, small clips and a thin round stick ready.
 
 ## Folding
 
-Fold **before gluing**, one piece at a time, looking at the printed side. Mountain fold: the fold line rises toward the viewer. Valley fold: the fold line dips away from the viewer. Within each piece, fold the large angles first, then decreasing; lines with small angles only need a light crease.
+Fold **before gluing**, one piece at a time, looking at the printed side. A mountain fold ridges up toward you; a valley fold sinks away.
 
-Number of visible fold lines within pieces (not counting the glue seam pairs): total 378, of which 305 mountain folds and 73 valley folds. By piece and fold angle (mountain / valley):
+Visible fold lines inside the pieces: 371 (280 mountain, 91 valley). Counts below are mountain / valley.
 
-| Piece | Total | Angle 45° or more | Angle from 15° to under 45° | Angle under 15° |
+| Piece | Total | 45° or more | 15° to under 45° | Under 15° |
 |---|---|---|---|---|
-| I2 | 70 | 7 / 1 | 36 / 6 | 14 / 6 |
-| I3 | 63 | 1 / 4 | 32 / 2 | 20 / 4 |
-| I4 | 112 | 21 / 9 | 48 / 7 | 17 / 10 |
-| I1 | 114 | 6 / 8 | 55 / 8 | 31 / 6 |
-| I5 | 19 | 0 / 0 | 9 / 0 | 8 / 2 |
+| I1 | 125 | 11 / 5 | 58 / 15 | 26 / 10 |
+| I2 | 132 | 13 / 11 | 57 / 12 | 29 / 10 |
+| I3 | 84 | 11 / 5 | 34 / 8 | 18 / 8 |
+| I4 | 30 | 1 / 1 | 14 / 4 | 8 / 2 |
 
-Fold order for each piece: (1) the group of 45° or more, valley folds then mountain folds; (2) the group from 15° to under 45°; (3) the group under 15°. Finally fold the base edge of the 205 glue flaps to the back (away from the printed face).
-The edges of the seam pairs fold while gluing: 155 mountain pairs, 48 valley pairs, 2 nearly flat pairs (angle under 3°, no fold line; just bring the edges together).
+In each piece fold the 45°-or-more group first (valley folds, then mountain folds), then the middle group, then the shallow lines, which need only a light crease. Then fold each glue flap back, away from the printed side.
 
-## Gluing order
+The seam edges take their angle while you glue: 152 mountain, 47 valley and 5 flat pairs.
 
-Principle: (a) first glue the small clusters within each piece so the piece becomes a block; the legs, horns and ears are narrow parts, so **roll them around a round stick before gluing**; (b) then join the pieces, starting with the piece of largest area (I1) and adding the neighbouring piece that shares the most pairs; (c) leave the last seam for the end (the Last glue seam section). Pairs marked in square brackets need attention, see the Tips.
+## Glue order
 
-### Part 1. Body and legs: clusters within piece I1 (page 4, largest area)
+First close each piece on itself (steps 1–4), then join the pieces (steps 5–7).
 
-1. **I1, body/legs, cluster of 4 adjacent pairs** (4 pairs, same piece I1, glue flaps on I1): P014, P015, P016, P017.
-2. **I1, body/legs, cluster of 7 adjacent pairs** (7 pairs, same piece I1, glue flaps on I1): P068 [flap 2.6 mm high], P069, P070, P071, P072, P073, P074 [flap 1.8 mm high] [short edge 2.9 mm].
-3. **I1, body/legs, cluster of 6 adjacent pairs** (6 pairs, same piece I1, glue flaps on I1): P143, P144 [flap 2.0 mm high], P145, P146 [flap 2.6 mm high], P147, P148.
-4. **I1, body/legs, cluster of 4 adjacent pairs** (4 pairs, same piece I1, glue flaps on I1): P188, P189, P190, P191.
-5. **I1, the remaining single pairs** (25 pairs, same piece I1, glue flaps on I1; each group in brackets is a small adjacent cluster, do them in turn): (P008, P009); (P020, P021); (P044); (P055, P056); (P062, P063); (P090, P091); (P097, P098); (P109, P110, P112); (P123, P124, P125); (P128, P129); (P140 [flap 2.6 mm high]); (P167); (P170, P171).
+In steps 1–4 both edges of a pair and its flap are on the same piece. Pair numbers are not a map of which edges sit next to each other, so within a step do not go strictly by number: start where the two edges of a pair already meet in a V-shaped notch, glue it, and carry on with the pair that this brings together. Tick off each ID.
 
-### Part 2. Body: clusters within piece I2 (page 1)
+Entries read: pair ID, edge length in mm, **M** mountain / **V** valley / **F** flat. † = low glue flap (see Tips).
 
-6. **I2, the remaining single pairs** (16 pairs, same piece I2, glue flaps on I2; each group in brackets is a small adjacent cluster, do them in turn): (P010, P011); (P025); (P042, P043); (P082, P083); (P087); (P094); (P111); (P141, P142); (P168); (P185, P186, P187).
+1. **Close I1 on itself** (page 1; 30 pairs, flaps on I1; largest piece, start here):
 
-### Part 3. Chest, neck: clusters within piece I3 (page 2)
+   P013 17.8 M; P025 21.6 M; P026 8.2 M; P050 12.6 M; P053 8.5 M; P062 13.6 M; P064 12.1 V; P065 4.3 V †; P066 7.9 V; P067 11.2 V; P068 10.7 V; P069 16.9 M; P070 16.1 M; P071 11.4 M; P072 23.1 M; P082 15.4 M; P083 16.0 M; P093 13.5 M; P094 14.9 M; P096 8.3 V; P097 14.7 V; P098 9.1 V; P099 9.0 M; P143 4.5 M †; P144 16.9 M; P166 14.9 V; P167 22.2 F; P173 13.9 M; P184 23.2 M; P185 11.3 M.
 
-7. **I3, the remaining single pairs** (20 pairs, same piece I3, glue flaps on I3; each group in brackets is a small adjacent cluster, do them in turn): (P022, P023 [flap 2.0 mm high], P024); (P038, P039); (P051, P052); (P077, P078); (P099, P100); (P133); (P136, P137); (P151, P152); (P155); (P177); (P197, P198).
+2. **Close I3 on itself** (page 3; 28 pairs, flaps on I3; second to be joined):
 
-### Part 4. Head, horns, ears: clusters within piece I4 (page 3)
+   P037 12.1 M; P044 7.5 M; P045 20.3 M; P048 17.4 M; P049 34.6 M; P054 10.6 M †; P055 8.5 M; P073 19.0 M; P074 3.8 M †; P075 26.7 M; P076 19.3 M; P077 21.9 M; P078 12.0 M; P115 33.1 M †; P139 10.5 V; P146 8.1 M; P147 30.4 M; P148 20.1 M; P149 12.7 V; P150 9.6 M; P151 12.6 M; P152 10.0 M; P153 16.8 M; P164 12.1 V; P165 22.6 M; P178 17.5 M; P179 12.6 V; P203 6.5 M.
 
-The clusters with many adjacent pairs in this piece (five clusters, from 5 to 11 pairs) are small parts dense with edges: roll them around a stick before gluing, glue one cluster at a time, and only then the single pairs.
+3. **Close I4 on itself** (page 4; 1 pair, flaps on I4; small piece):
 
-8. **I4, head/horns/ears, cluster of 6 adjacent pairs** (6 pairs, same piece I4, glue flaps on I4): P045, P046, P047, P048, P049 [flap 2.5 mm high], P050.
-9. **I4, head/horns/ears, cluster of 10 adjacent pairs** (10 pairs, same piece I4, glue flaps on I4): P113, P114 [flap 2.0 mm high], P115, P116, P117, P118, P119 [code printed on one side only, see the Tips], P120, P121, P122.
-10. **I4, head/horns/ears, cluster of 11 adjacent pairs** (11 pairs, same piece I4, glue flaps on I4): P156, P157, P158, P159, P160, P161, P162, P163, P164, P165, P166.
-11. **I4, head/horns/ears, cluster of 5 adjacent pairs** (5 pairs, same piece I4, glue flaps on I4): P192, P193, P194, P195, P196.
-12. **I4, head/horns/ears, cluster of 7 adjacent pairs** (7 pairs, same piece I4, glue flaps on I4): P199, P200, P201, P202, P203, P204, P205.
-13. **I4, the remaining single pairs** (13 pairs, same piece I4, glue flaps on I4; each group in brackets is a small adjacent cluster, do them in turn): (P053, P054); (P059, P060, P061 [flap 2.6 mm high]); (P066, P067); (P104, P105, P106); (P138); (P149 [flap 2.7 mm high], P150).
+   P003 26.9 M.
 
-### Part 5. Joining the pieces
+4. **Close I2 on itself** (page 2; 56 pairs, flaps on I2; closes the model, so it is joined last):
 
-Joining order: I1–I2 (many shared pairs, I1 is the largest), I2–I3, I1–I5, I3–I4, then I2–I5 (closing the body loop, the last seam is in the next section).
+   P021 7.6 M; P022 6.9 V; P028 23.7 M; P029 19.1 M; P031 22.0 M; P032 6.3 M; P057 9.9 M; P058 13.2 M; P060 10.0 M; P061 20.7 M; P063 9.2 M †; P084 17.7 M; P085 20.9 V; P086 3.7 M †; P087 15.9 M; P088 26.2 M; P090 10.7 M; P091 13.6 M; P092 13.6 M; P102 15.5 M; P103 33.4 M; P105 13.6 V; P113 9.9 V; P114 31.2 M; P116 29.5 M; P119 23.3 V; P120 6.2 V; P125 10.7 M; P126 6.9 V; P127 9.7 M; P128 11.0 V; P131 7.7 M; P132 16.9 M; P133 5.6 M; P134 18.2 M; P135 20.5 V; P136 20.4 M; P156 17.3 M; P157 11.1 M †; P158 11.2 M; P159 13.6 M; P160 13.2 M; P161 9.6 M †; P162 18.5 V; P163 8.2 M †; P180 16.5 M; P181 10.1 V; P189 14.3 M; P192 9.0 M; P193 9.2 M; P194 19.5 M; P197 13.3 M; P199 15.4 M; P200 9.4 M; P201 21.3 M; P204 8.9 V.
 
-14. **Join I1 to I2** (17 pairs). Dry fit a few long pairs first, then glue in turn from top to bottom of the table; the Flap column tells which piece carries the glue flap.
+5. **Add I3 to I1** (30 pairs, the largest set of shared edges). Start with a long edge to fix the position, then work outward from it in both directions.
 
-   | Pair | Flap on | Length (mm) | Angle (degrees) | Fold |
+   | Pair | Flap on | Length (mm) | Angle (°) | Fold |
    |---|---|---|---|---|
-   | P003 | I2 | 8.3 | 63.3 | mountain |
-   | P012 | I2 | 12.5 | 69.4 | valley |
-   | P013 | I1 | 11.5 | 20.0 | mountain |
-   | P018 | I1 | 19.1 | 17.0 | valley |
-   | P040 | I1 | 13.3 | 20.6 | mountain |
-   | P041 | I1 | 25.6 | 4.1 | valley |
-   | P081 | I2 | 16.3 | 103.4 | valley |
-   | P084 | I2 | 15.3 | 103.2 | valley |
-   | P088 | I1 | 11.8 | 21.7 | mountain |
-   | P089 | I2 | 12.7 | 75.1 | valley |
-   | P092 | I1 | 18.1 | 10.7 | mountain |
-   | P093 | I2 | 16.1 | 38.0 | valley |
-   | P095 | I2 | 12.6 | 45.7 | valley |
-   | P096 | I2 | 8.0 | 26.7 | valley |
-   | P130 | I1 | 30.3 | 29.2 | mountain |
-   | P139 | I2 | 12.6 | 31.1 | mountain |
-   | P169 | I2 | 5.7 | 49.4 | mountain |
+   | P043 | I3 | 17.9 | 12.3 | mountain |
+   | P046 | I1 | 27.4 | 19.8 | mountain |
+   | P047 | I1 | 19.6 | 23.5 | mountain |
+   | P051 | I3 | 21.3 | 43.7 | valley |
+   | P052 | I3 | 18.1 | 16.8 | mountain |
+   | P095 | I3 | 13.9 | 10.7 | mountain |
+   | P106 | I3 | 15.0 | 15.5 | mountain |
+   | P107 | I3 | 5.0 | 7.3 | mountain |
+   | P108 | I1 | 12.8 | 27.8 | mountain |
+   | P109 | I1 | 16.1 | 36.3 | mountain |
+   | P117 | I3 | 29.2 | 13.5 | valley |
+   | P118 | I3 | 13.5 | 12.5 | valley |
+   | P121 | I1 | 13.4 | 34.1 | mountain |
+   | P122 | I1 | 15.9 | 36.2 | mountain |
+   | P137 | I3 | 21.0 | 39.2 | mountain |
+   | P138 | I1 | 14.1 | 60.5 | mountain |
+   | P140 | I1 | 14.8 | 71.7 | valley |
+   | P142 | I3 | 35.3 | 14.4 | mountain |
+   | P145 | I1 | 21.7 | 0.5 | flat |
+   | P168 † | I3 | 6.6 | 48.8 | valley |
+   | P169 | I1 | 16.9 | 35.7 | mountain |
+   | P170 | I1 | 12.0 | 73.0 | mountain |
+   | P171 | I3 | 23.9 | 45.5 | mountain |
+   | P172 | I3 | 17.1 | 45.0 | mountain |
+   | P174 | I1 | 16.2 | 90.1 | mountain |
+   | P175 | I1 | 15.0 | 75.0 | mountain |
+   | P176 | I3 | 10.6 | 86.6 | valley |
+   | P177 | I1 | 8.3 | 31.0 | valley |
+   | P195 | I1 | 17.2 | 57.9 | valley |
+   | P196 | I3 | 11.2 | 40.2 | mountain |
 
-15. **Join I2 to I3** (17 pairs). Dry fit a few long pairs first, then glue in turn from top to bottom of the table; the Flap column tells which piece carries the glue flap.
+6. **Add I4 to I1 + I3** (23 pairs to I1, then 6 to I3).
 
-   | Pair | Flap on | Length (mm) | Angle (degrees) | Fold |
+   Edges shared with I1:
+
+   | Pair | Flap on | Length (mm) | Angle (°) | Fold |
    |---|---|---|---|---|
-   | P028 | I3 | 23.5 | 6.5 | mountain |
-   | P029 | I2 | 14.8 | 18.7 | mountain |
-   | P030 | I3 | 12.5 | 16.4 | valley |
-   | P031 | I3 | 16.7 | 19.7 | valley |
-   | P032 | I2 | 8.7 | 43.3 | mountain |
-   | P033 | I2 | 11.2 | 38.1 | valley |
-   | P085 | I2 | 22.4 | 24.7 | mountain |
-   | P086 | I3 | 32.5 | 17.9 | mountain |
-   | P126 | I3 | 14.0 | 18.0 | mountain |
-   | P127 | I3 | 21.7 | 18.4 | mountain |
-   | P134 | I3 | 14.5 | 10.2 | valley |
-   | P153 | I2 | 25.9 | 37.9 | mountain |
-   | P154 | I2 | 9.2 | 29.3 | mountain |
-   | P172 | I2 | 27.9 | 17.7 | mountain |
-   | P173 | I3 | 26.8 | 15.9 | mountain |
-   | P174 | I2 | 30.3 | 1.0 | flat |
-   | P176 | I3 | 25.0 | 5.9 | valley |
+   | P001 | I1 | 21.6 | 33.3 | mountain |
+   | P002 | I1 | 5.0 | 6.1 | mountain |
+   | P007 | I4 | 9.9 | 15.6 | valley |
+   | P008 | I4 | 13.3 | 11.5 | mountain |
+   | P009 | I1 | 22.2 | 15.2 | mountain |
+   | P010 | I1 | 28.6 | 15.0 | mountain |
+   | P011 | I4 | 26.0 | 19.4 | mountain |
+   | P012 | I4 | 13.1 | 14.4 | valley |
+   | P014 | I1 | 23.3 | 0.9 | flat |
+   | P015 | I1 | 6.2 | 62.1 | valley |
+   | P033 | I1 | 21.0 | 39.2 | mountain |
+   | P034 | I4 | 12.3 | 23.0 | mountain |
+   | P038 | I4 | 14.2 | 24.0 | mountain |
+   | P040 | I4 | 32.9 | 2.2 | flat |
+   | P041 | I1 | 9.0 | 14.8 | valley |
+   | P042 | I4 | 15.0 | 95.6 | valley |
+   | P056 | I4 | 8.4 | 28.5 | mountain |
+   | P081 | I4 | 24.5 | 33.1 | mountain |
+   | P089 | I4 | 20.9 | 15.1 | mountain |
+   | P141 | I4 | 11.6 | 26.4 | mountain |
+   | P186 | I4 | 10.8 | 38.4 | mountain |
+   | P187 | I4 | 11.8 | 38.3 | mountain |
+   | P188 | I1 | 15.4 | 28.9 | mountain |
 
-16. **Join I1 to I5** (13 pairs). Dry fit a few long pairs first, then glue in turn from top to bottom of the table; the Flap column tells which piece carries the glue flap.
+   Edges shared with I3:
 
-   | Pair | Flap on | Length (mm) | Angle (degrees) | Fold |
+   | Pair | Flap on | Length (mm) | Angle (°) | Fold |
    |---|---|---|---|---|
-   | P001 | I5 | 18.5 | 11.2 | mountain |
-   | P002 | I5 | 16.7 | 44.2 | mountain |
-   | P004 | I5 | 29.5 | 33.5 | mountain |
-   | P006 | I1 | 20.2 | 21.0 | mountain |
-   | P007 | I1 | 10.2 | 29.1 | mountain |
-   | P019 | I1 | 10.6 | 40.0 | valley |
-   | P064 | I1 | 17.4 | 8.0 | mountain |
-   | P065 | I5 | 13.0 | 17.8 | mountain |
-   | P075 | I5 | 16.7 | 44.0 | mountain |
-   | P076 | I5 | 18.5 | 9.0 | mountain |
-   | P079 | I1 | 18.5 | 24.2 | mountain |
-   | P080 | I5 | 14.2 | 22.2 | mountain |
-   | P180 | I5 | 12.0 | 23.4 | mountain |
+   | P016 | I4 | 29.1 | 46.6 | valley |
+   | P017 | I4 | 17.0 | 45.3 | mountain |
+   | P020 | I3 | 16.8 | 19.7 | valley |
+   | P035 | I3 | 17.4 | 60.0 | valley |
+   | P036 | I3 | 5.8 | 72.2 | mountain |
+   | P183 | I3 | 12.9 | 40.9 | mountain |
 
-17. **Join I3 to I4** (12 pairs). Dry fit a few long pairs first, then glue in turn from top to bottom of the table; the Flap column tells which piece carries the glue flap.
+7. **Add I2 and close the model** (23 pairs to I1, 6 to I4, 1 to I3). Glue the I4 and I3 edges first, then the I1 edges, working toward P112. Leave **P112** open.
 
-   | Pair | Flap on | Length (mm) | Angle (degrees) | Fold |
+   Edges shared with I4:
+
+   | Pair | Flap on | Length (mm) | Angle (°) | Fold |
    |---|---|---|---|---|
-   | P034 | I4 | 39.0 | 14.1 | mountain |
-   | P035 | I4 | 15.8 | 7.3 | valley |
-   | P036 | I4 | 21.1 | 8.5 | mountain |
-   | P037 | I3 | 23.2 | 18.4 | valley |
-   | P057 | I3 | 10.4 | 95.0 | valley |
-   | P058 | I3 | 13.2 | 98.6 | valley |
-   | P107 | I3 | 23.6 | 20.5 | valley |
-   | P108 | I3 | 19.6 | 43.1 | mountain |
-   | P181 | I3 | 9.5 | 83.8 | valley |
-   | P182 | I3 | 11.3 | 8.8 | valley |
-   | P183 | I4 | 25.6 | 29.1 | mountain |
-   | P184 | I3 | 16.3 | 18.0 | mountain |
+   | P018 | I2 | 20.6 | 60.2 | mountain |
+   | P059 | I2 | 18.2 | 12.1 | valley |
+   | P079 | I4 | 15.6 | 6.0 | mountain |
+   | P080 | I4 | 6.3 | 26.5 | mountain |
+   | P100 | I4 | 13.3 | 35.0 | valley |
+   | P190 | I2 | 5.4 | 54.1 | mountain |
 
-18. **Join I2 to I5** (11 pairs). Dry fit a few long pairs first, then glue in turn from top to bottom of the table; the Flap column tells which piece carries the glue flap.
+   Edge shared with I3:
 
-   | Pair | Flap on | Length (mm) | Angle (degrees) | Fold |
+   | Pair | Flap on | Length (mm) | Angle (°) | Fold |
    |---|---|---|---|---|
-   | P005 | I5 | 15.2 | 3.2 | valley |
-   | P026 | I5 | 14.5 | 21.4 | mountain |
-   | P027 | I2 | 14.2 | 24.7 | mountain |
-   | P101 | I2 | 15.4 | 15.5 | mountain |
-   | P103 | I2 | 27.9 | 1.5 | flat |
-   | P131 | I5 | 22.5 | 7.5 | mountain |
-   | P132 | I2 | 20.3 | 19.9 | mountain |
-   | P135 | I5 | 19.6 | 14.0 | mountain |
-   | P175 | I5 | 36.4 | 20.4 | mountain |
-   | P178 | I5 | 20.6 | 21.7 | mountain |
-   | P179 | I5 | 14.5 | 15.2 | valley |
+   | P019 | I2 | 13.1 | 41.5 | mountain |
 
+   Edges shared with I1:
 
-## Last glue seam
+   | Pair | Flap on | Length (mm) | Angle (°) | Fold |
+   |---|---|---|---|---|
+   | P004 | I2 | 10.9 | 37.9 | mountain |
+   | P005 | I2 | 22.9 | 13.4 | mountain |
+   | P006 | I2 | 29.3 | 15.9 | mountain |
+   | P023 | I2 | 8.2 | 19.6 | mountain |
+   | P024 | I2 | 10.8 | 26.8 | valley |
+   | P027 | I2 | 7.9 | 28.1 | mountain |
+   | P030 | I1 | 14.6 | 65.8 | valley |
+   | P039 | I1 | 16.8 | 20.8 | mountain |
+   | P101 | I1 | 10.6 | 24.1 | mountain |
+   | P104 | I1 | 18.7 | 22.5 | mountain |
+   | P110 | I1 | 19.7 | 3.3 | mountain |
+   | P111 | I1 | 17.7 | 24.4 | mountain |
+   | P123 | I2 | 16.8 | 16.5 | valley |
+   | P124 | I1 | 17.0 | 78.7 | valley |
+   | P129 | I1 | 21.6 | 48.0 | mountain |
+   | P130 | I1 | 8.2 | 13.0 | mountain |
+   | P154 | I2 | 13.2 | 39.4 | mountain |
+   | P155 | I2 | 10.8 | 40.6 | mountain |
+   | P182 | I1 | 9.2 | 44.7 | mountain |
+   | P191 | I2 | 10.6 | 26.9 | mountain |
+   | P198 | I2 | 26.3 | 40.8 | mountain |
+   | P202 | I1 | 16.9 | 108.2 | mountain |
 
-- Last pair: **P102**, joining I2 with I5, glue flap on piece I5, 40.8 mm long, fold angle 8.3° (mountain fold).
-- Why it was chosen: it is the longest of the pairs joining I2–I5 (the last joining pair left after building the I1–I2–I5 loop), the fold angle is very small so the edge is nearly straight and flat on the outer face, and the glue flap is 5 mm wide. The model is closed, so you cannot reach inside after closing; this edge lies on the I5 strip, the narrow strip joining the two halves of the body, on the belly or back side (check against the model when dry fitting), so a finger or tweezers can reach from the outside.
-- How to do it: leave every other I2–I5 pair already glued, and this edge still open for a stretch. Slip tweezers or a round stick into the gap to press the glue flap from the inside, apply glue to the I5 glue flap, then press closed with a finger from the outside. Hold for 30 seconds.
+## Last glued edge
+
+- **P112**: joins I1 to I2, glue flap on I1, 40.4 mm, fold angle 2.1° (flat).
+- Why: it is the longest edge between I2 and the rest of the model, it is nearly flat and straight, and its flap is the full 5 mm, so it can be pressed shut from outside.
+- The data does not show where this edge ends up on the body. Find it during a dry fit; if it falls somewhere your fingers cannot reach, leave another long I2–I1 edge for last.
+- How: apply glue to the flap on I1, lay the I2 edge over it, and hold with light, even pressure for about 30 seconds. A thin stick slipped in before the gap closes helps support the flap.
 
 ## Tips
 
-- **Low glue flaps:** 10 flaps under 3 mm (1.8 to 2.7 mm high) and one short edge under 3 mm (on the same pair as one low flap); they are marked `[flap … high]` / `[short edge …]` right in the steps of the Gluing order section: 5 flaps on piece I1, 4 on I4, 1 on I3. For these flaps: use tweezers, apply glue with the tip of a toothpick, and hold with a small clip for 15 seconds; if one comes loose, add another drop of gel glue from the inside. Do not try to widen the flap by hand.
-- **One edge with the code printed on only one side:** the edge marked `[code printed on one side only]` in Part 4 (head/horns/ears cluster, same piece I4, 8.9 mm long, angle 66.8°, valley fold). The other side has no code; when gluing, match the glue flap carrying the code with a cut edge in the same cluster of similar length that has not been used yet, and dry fit once before applying glue.
-- Legs, horns, ears: roll around a round stick to pre-curve them, and glue the pairs from the base toward the tip; for narrow parts, glue the whole cluster first and only then join it to the large piece.
-- Dry fit (no glue) three or four pairs before gluing to be sure the piece and direction are right; check the two pair IDs on the two edges before applying glue.
-- Glue from the middle outward; let the glue tack for a minute between groups so the pieces do not shift. Keep the printed face as the outside, never mirrored.
-- Piece I5 is printed rotated 90° on page 5; read the codes by turning the page.
-- If an edge is misaligned, do not press: peel it gently while the glue is still wet and glue it again.
+- **Low glue flaps (†):** P054 (2.6 mm high, on I3), P063 (2.6 mm high, on I2), P065 (2.6 mm high, on I1), P074 (2.3 mm high, on I3), P086 (2.3 mm high, on I2), P115 (2.0 mm high, on I3), P143 (2.7 mm high, on I1), P157 (2.6 mm high, on I2), P161 (2.0 mm high, on I2), P163 (2.6 mm high, on I2), P168 (2.0 mm high, on I3). Use gel glue on the tip of a toothpick and hold with tweezers until it grabs. P115 is also a long edge: glue it from one end to the other in short stretches. Do not trim these flaps any further.
+- **Very short edges:** P086, P074, P065 and P143 are both short and low-flapped; place them with tweezers.
+- **Needle-thin points:** there are sharp slivers on page 1 (beside P050) and page 2 (beside P119 and P124). Cut toward the tip, stop exactly at the corner and do not snap the point off. Pre-crease them before gluing.
+- Pre-curve narrow parts (legs, horns, ears) around a round stick, and glue from the closed end toward the opening.
+- Dry fit three or four pairs before gluing, and check that both edges carry the same ID. The printed side always faces out.
+- If an edge sits crooked, peel it back while the glue is still wet and reseat it.

@@ -2,7 +2,7 @@
 
 ## Overview
 - 3 pieces (I1, I2, I3), 3 A4 pages, 13 glue pairs (P001 to P013), height 150 mm.
-- Page 1: I2. Page 2: I1. Page 3: I3.
+- Page 1: I1. Page 2: I2. Page 3: I3.
 - Every fold angle is 90.0 degrees.
 - Piece I2 has pair P013 joining two sides of itself (75.0 mm). Glue this pair first.
 

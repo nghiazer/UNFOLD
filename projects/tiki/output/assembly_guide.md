@@ -5,10 +5,9 @@
 - Number of pieces: 6 (I1 to I6), 3 A4 pages (I1, I5, I6 on page 1; I2 on page 2; I3 and I4 on page 3).
 - Number of glue seam pairs: 121 (P001 to P121). Model height: 150.0 mm.
 - The model is an **open mesh**: the base is open, and it consists of **3 separate bodies**.
-  - Main body: I1 + I2 + I3 + I4 (40 pairs joining pieces, 81 pairs within single pieces).
+  - Main body: I1 + I2 + I3 + I4 (40 pairs joining pieces, 63 pairs within single pieces).
   - Separate bodies: I5 (9 pairs) and I6 (9 pairs), each an independent single piece, not glued to the main body.
 - The open base is intended by the mesh (warning OPEN_MESH): there is no need to close the base, and you can reach inside through the base.
-- The preview images in `work/` are older than `layout.json`; check against `pattern.pdf` and the P/I labels printed on the paper.
 
 ## Preparation
 
